@@ -1,0 +1,15 @@
+# Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.
+spring:
+  datasource:
+    url: jdbc:h2:mem:geoxis_test;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+  cache:
+    type: simple
+geoxis:
+  jwt:
+    secret: geoxis-test-only-jwt-secret-must-be-at-least-32-characters-long-1234

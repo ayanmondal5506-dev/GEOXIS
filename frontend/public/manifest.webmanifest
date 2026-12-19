@@ -1,0 +1,16 @@
+{
+  "name": "GEOXIS — 3D Earth Explorer",
+  "short_name": "GEOXIS",
+  "description": "Photorealistic 3D Earth & Solar System explorer.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#1B2838",
+  "icons": [
+    {
+      "src": "/geoxis-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+/* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
+package com.geoxis.domain;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface CollabSessionRepository extends JpaRepository<CollabSession, UUID> {
+    Optional<CollabSession> findByShareCode(String shareCode);
+    List<CollabSession> findAllByOwnerIdOrderByCreatedAtDesc(UUID ownerId);
+}

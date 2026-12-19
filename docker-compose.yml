@@ -1,0 +1,62 @@
+# Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: geoxis
+      POSTGRES_USER: geoxis
+      POSTGRES_PASSWORD: geoxis_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U geoxis"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/geoxis
+      SPRING_DATASOURCE_USERNAME: geoxis
+      SPRING_DATASOURCE_PASSWORD: geoxis_dev_password
+      SPRING_REDIS_HOST: redis
+      GEOXIS_CACHE_TYPE: redis
+      CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      OPENWEATHERMAP_API_KEY: ${OPENWEATHERMAP_API_KEY:-}
+      JWT_SECRET: ${JWT_SECRET:-geoxis-dev-only-jwt-secret-change-in-production-min-256-bits-9f4c}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174,http://localhost:80}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ""
+        VITE_CESIUM_ION_TOKEN: ${VITE_CESIUM_ION_TOKEN:-}
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
