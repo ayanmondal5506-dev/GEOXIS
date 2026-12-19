@@ -12,6 +12,7 @@ import { LayersDrawer } from '../components/LayersDrawer';
 import { CommandPalette } from '../components/CommandPalette';
 import { ShortcutsModal } from '../components/ShortcutsModal';
 import { CreditsModal } from '../components/CreditsModal';
+import { EntityInfoCard } from '../components/EntityInfoCard';
 import { AiAssistantBar } from '../components/AiAssistantBar';
 import { Panel } from '../components/ui/Panel';
 import { useGlobeStore } from '../store/useGlobeStore';
@@ -36,10 +37,12 @@ export function GlobeExplorer() {
   const sunLighting = useGlobeStore((s) => s.sunLighting);
   const utcIso = useGlobeStore((s) => s.utcIso);
   const selectedLocation = useGlobeStore((s) => s.selectedLocation);
+  const selectedEntityInfo = useGlobeStore((s) => s.selectedEntityInfo);
 
   const setSunLighting = useGlobeStore((s) => s.setSunLighting);
   const setQuality = useGlobeStore((s) => s.setQuality);
   const setSelectedLocation = useGlobeStore((s) => s.setSelectedLocation);
+  const setSelectedEntityInfo = useGlobeStore((s) => s.setSelectedEntityInfo);
   const addSavedPlace = useGlobeStore((s) => s.addSavedPlace);
 
   const subsolar = useMemo(() => {
@@ -155,6 +158,7 @@ export function GlobeExplorer() {
         setShortcutsOpen(false);
         setSunOpen(false);
         setCreditsOpen(false);
+        setSelectedEntityInfo(null);
         return;
       }
 
@@ -368,6 +372,7 @@ export function GlobeExplorer() {
         open={layersOpen}
         onClose={() => setLayersOpen(false)}
         onToggleLayer={(id, enabled) => globeRef.current?.toggleLayer(id, enabled)}
+        onRetryLiveLayer={(id) => globeRef.current?.retryLiveLayer(id)}
         onSetQuality={handleQuality}
         onSelectPreset={handlePreset}
       />
@@ -397,6 +402,13 @@ export function GlobeExplorer() {
         onClose={() => setCreditsOpen(false)}
         onMountCredits={handleMountCredits}
       />
+
+      {selectedEntityInfo && (
+        <EntityInfoCard
+          info={selectedEntityInfo}
+          onClose={() => setSelectedEntityInfo(null)}
+        />
+      )}
 
       {selectedLocation && (
         <LocalMapPanel

@@ -16,6 +16,7 @@ const STATIC_SOURCES = [
   { name: 'NOAA GFS (NOMADS / AWS Open Data)', role: 'Global total cloud cover pipeline' },
   { name: 'OpenStreetMap contributors & Nominatim', role: '2D local map tiles & geocoding' },
   { name: 'USGS Earthquake Hazards Program', role: 'Live M2.5+ seismic event feed' },
+  { name: 'CelesTrak & satellite.js', role: 'Orbital GP TLE elements & SGP4 propagation' },
   { name: 'NASA EONET & OpenSky Network', role: 'Active wildfires & live flight telemetry' },
   { name: 'Open-Meteo', role: 'Point weather & cloud cover forecasts' },
   { name: 'CesiumJS, MapLibre GL, Lucide Icons, Space Grotesk', role: 'Open-source rendering, UI icons & typography' },
@@ -32,6 +33,7 @@ export function CreditsModal({
   const showClouds = useGlobeStore((s) => s.showClouds);
   const showNightLights = useGlobeStore((s) => s.showNightLights);
   const showEarthquakes = useGlobeStore((s) => s.showEarthquakes);
+  const showSatellites = useGlobeStore((s) => s.showSatellites);
   const showWildfires = useGlobeStore((s) => s.showWildfires);
   const showFlights = useGlobeStore((s) => s.showFlights);
   const showMoon = useGlobeStore((s) => s.showMoon);
@@ -56,7 +58,8 @@ export function CreditsModal({
   ];
   if (showNightLights) activeCredits.push('NASA EOSDIS GIBS / VIIRS Black Marble (Night City Lights)');
   if (showClouds) activeCredits.push(`Cloud Layer (${cloudSource})`);
-  if (showEarthquakes) activeCredits.push('USGS Earthquakes (24h GeoJSON)');
+  if (showEarthquakes) activeCredits.push('USGS Earthquake Hazards Program (M2.5+ GeoJSON)');
+  if (showSatellites) activeCredits.push('CelesTrak GP TLE + satellite.js');
   if (showWildfires) activeCredits.push('NASA EONET Wildfires');
   if (showFlights) activeCredits.push('OpenSky Network Live Flights');
   if (showMoon) activeCredits.push('Lunar Ephemeris Position');

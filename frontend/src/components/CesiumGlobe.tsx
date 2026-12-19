@@ -6,7 +6,9 @@ import { useGlobeStore } from '../store/useGlobeStore';
 import {
   createEarthquakesLayer,
   createFlightsLayer,
+  createSatellitesLayer,
   createWildfiresLayer,
+  getEntityMeta,
   type LiveLayerModule,
 } from '../layers/liveLayers';
 import type {
@@ -14,6 +16,7 @@ import type {
   CameraState,
   FlyToOptions,
   GlobeApi,
+  LiveLayerId,
   QualityLevel,
 } from '../types/globe';
 
@@ -218,7 +221,6 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
     const cloudLayerRef = useRef<Cesium.ImageryLayer | null>(null);
     const moonEntityRef = useRef<Cesium.Entity | null>(null);
     const gridEntitiesRef = useRef<Cesium.Entity[]>([]);
-    const satEntitiesRef = useRef<Cesium.Entity[]>([]);
     const orbitEntitiesRef = useRef<Cesium.Entity[]>([]);
     const liveLayersRef = useRef<Record<string, LiveLayerModule>>({});
     const syncCloudAlphaRef = useRef<() => void>(() => {});
@@ -226,6 +228,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
     const setReady = useGlobeStore((s) => s.setReady);
     const setError = useGlobeStore((s) => s.setError);
     const setCamera = useGlobeStore((s) => s.setCamera);
+    const setFps = useGlobeStore((s) => s.setFps);
     const setUtcIso = useGlobeStore((s) => s.setUtcIso);
 
     useImperativeHandle(ref, () => ({
@@ -318,10 +321,6 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           gridEntitiesRef.current.forEach((e) => {
             e.show = enabled;
           });
-        } else if (layerId === 'satellites') {
-          satEntitiesRef.current.forEach((e) => {
-            e.show = enabled;
-          });
         } else if (layerId === 'orbitalPaths') {
           orbitEntitiesRef.current.forEach((e) => {
             e.show = enabled;
@@ -332,6 +331,16 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           } else {
             liveLayersRef.current[layerId]!.disable(viewer);
           }
+        }
+      },
+      retryLiveLayer(layerId: LiveLayerId) {
+        const viewer = viewerRef.current;
+        if (!viewer) return;
+        const mod = liveLayersRef.current[layerId];
+        if (mod?.refresh) {
+          void mod.refresh(viewer);
+        } else if (mod) {
+          void mod.enable(viewer);
         }
       },
       setTime(isoDate: string) {
@@ -476,6 +485,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       viewerRef.current = viewer;
       liveLayersRef.current = {
         earthquakes: createEarthquakesLayer(),
+        satellites: createSatellitesLayer(),
         wildfires: createWildfiresLayer(),
         flights: createFlightsLayer(),
       };
@@ -539,13 +549,19 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       };
       syncCloudAlphaRef.current = syncCloudAlpha;
 
-      // React to cloudOpacity & selectedLocation changes without re-rendering CesiumGlobe
+      // React to store changes without re-rendering CesiumGlobe
       const unsubscribeStore = useGlobeStore.subscribe((state, prev) => {
         if (state.cloudOpacity !== prev.cloudOpacity) {
           syncCloudAlpha();
         }
         if (prev.selectedLocation !== null && state.selectedLocation === null) {
           viewer.entities.removeById('geoxis-tap-pin');
+        }
+        if (state.earthquakeRange !== prev.earthquakeRange && state.showEarthquakes) {
+          void liveLayersRef.current.earthquakes?.refresh?.(viewer);
+        }
+        if (state.satelliteGroup !== prev.satelliteGroup && state.showSatellites) {
+          void liveLayersRef.current.satellites?.refresh?.(viewer);
         }
       });
 
@@ -599,26 +615,6 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         );
       }
       gridEntitiesRef.current = grids;
-
-      // Optional Satellites & Illustrative Orbital Paths (OFF by default)
-      const issEntity = viewer.entities.add({
-        name: 'ISS (ZARYA)',
-        show: false,
-        position: Cesium.Cartesian3.fromDegrees(24.5, 41.2, 420_000),
-        point: {
-          pixelSize: 6,
-          color: Cesium.Color.WHITE,
-          outlineColor: Cesium.Color.fromCssColorString('#22C5E8'),
-          outlineWidth: 1.5,
-        },
-        label: {
-          text: 'ISS',
-          font: '11px "JetBrains Mono", monospace',
-          fillColor: Cesium.Color.WHITE,
-          pixelOffset: new Cesium.Cartesian2(0, -12),
-        },
-      });
-      satEntitiesRef.current = [issEntity];
 
       const issOrbitPositions: Cesium.Cartesian3[] = [];
       for (let lon = -180; lon <= 180; lon += 4) {
@@ -781,11 +777,20 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         downPos = null;
         if (Math.hypot(dx, dy) < 5 && dt < 300) {
           const rect = container.getBoundingClientRect();
+          const screenPt = new Cesium.Cartesian2(e.clientX - rect.left, e.clientY - rect.top);
+          const picked = viewer.scene.pick(screenPt) as { id?: unknown } | undefined;
+          const meta = getEntityMeta(picked?.id);
+          if (meta) {
+            useGlobeStore.getState().setSelectedEntityInfo(meta);
+            return;
+          }
+
           const cartesian = viewer.camera.pickEllipsoid(
-            new Cesium.Cartesian2(e.clientX - rect.left, e.clientY - rect.top),
+            screenPt,
             viewer.scene.globe.ellipsoid
           );
           if (cartesian) {
+            useGlobeStore.getState().setSelectedEntityInfo(null);
             const carto = Cesium.Cartographic.fromCartesian(cartesian);
             const lat = Cesium.Math.toDegrees(carto.latitude);
             const lon = Cesium.Math.toDegrees(carto.longitude);
@@ -853,6 +858,20 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         });
       };
 
+      let frameCount = 0;
+      let lastFpsSample = performance.now();
+      const removePostRender = viewer.scene.postRender.addEventListener(() => {
+        if (disposed) return;
+        frameCount += 1;
+        const now = performance.now();
+        if (now - lastFpsSample >= 1000) {
+          const measured = Math.round((frameCount * 1000) / (now - lastFpsSample));
+          setFps(measured);
+          frameCount = 0;
+          lastFpsSample = now;
+        }
+      });
+
       const removeChanged = viewer.camera.changed.addEventListener(() => updateTelemetry(false));
       const removeMoveEnd = viewer.camera.moveEnd.addEventListener(() => updateTelemetry(true));
       updateTelemetry(true);
@@ -865,6 +884,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         container.removeEventListener('wheel', markInteracted);
         document.removeEventListener('visibilitychange', onVisibilityChange);
         removeTick();
+        removePostRender();
         removeChanged();
         removeMoveEnd();
         Object.values(liveLayersRef.current).forEach((layer) => layer.dispose(viewer));

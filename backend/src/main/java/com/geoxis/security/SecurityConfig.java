@@ -54,6 +54,7 @@ public class SecurityConfig {
                                 "/api/auth/login",
                                 "/api/auth/refresh",
                                 "/api/clouds/**",
+                                "/api/live/**",
                                 "/api/sessions/join/**",
                                 "/ws/**",
                                 "/swagger-ui.html",
