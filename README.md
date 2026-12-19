@@ -79,3 +79,6 @@ mvn test -Dspring.profiles.active=test
   - Attach managed PostgreSQL (with `postgis` extension) and Redis
   - Set `JWT_SECRET`, `CORS_ALLOWED_ORIGINS`, `CESIUM_ION_TOKEN`, `CLAUDE_API_KEY`, and `GEOXIS_CACHE_TYPE=redis`
   - Enforce HTTPS and verify `/api/health` returns `{"status":"ok"}`
+
+## Project Update
+Learning Git and GitHub with GEOXIS.
