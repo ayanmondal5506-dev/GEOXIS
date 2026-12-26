@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api")
 public class GlobeApiController {
 
     public record AiCommandRequest(@NotBlank @Size(max = 500) String prompt) {}
@@ -26,12 +25,22 @@ public class GlobeApiController {
         this.aiAssistantService = aiAssistantService;
     }
 
-    @GetMapping("/health")
+    @GetMapping("/")
+    public Map<String, String> root() {
+        return Map.of(
+                "status", "ok",
+                "service", "geoxis-backend",
+                "health", "/api/health",
+                "docs", "/swagger-ui.html"
+        );
+    }
+
+    @GetMapping("/api/health")
     public Map<String, String> health() {
         return Map.of("status", "ok", "service", "geoxis-backend");
     }
 
-    @GetMapping("/cesium/token")
+    @GetMapping("/api/cesium/token")
     public Map<String, Object> cesiumToken() {
         return Map.of(
                 "token", cesiumIonToken,
@@ -39,7 +48,7 @@ public class GlobeApiController {
         );
     }
 
-    @PostMapping("/ai/command")
+    @PostMapping("/api/ai/command")
     public Map<String, Object> aiCommand(@Valid @RequestBody AiCommandRequest body) {
         return aiAssistantService.processCommand(body.prompt());
     }
