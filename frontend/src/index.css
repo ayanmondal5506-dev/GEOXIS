@@ -48,6 +48,19 @@
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.72);
 }
 
+@media (max-width: 640px) {
+  .glass-panel {
+    background: rgba(13, 21, 32, 0.88);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+  }
+  .glass-panel-solid {
+    background: rgba(11, 18, 28, 0.96);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 .geoxis-cesium-credits .cesium-widget-credits {
   position: static !important;
   display: flex !important;

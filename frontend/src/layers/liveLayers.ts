@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 import * as Cesium from 'cesium';
 import * as satellite from 'satellite.js';
+import { ApiError, geoxisApi } from '../api/geoxisClient';
 import { useGlobeStore } from '../store/useGlobeStore';
 import type { QualityLevel, SelectedEntityInfo } from '../types/globe';
 
@@ -12,14 +13,12 @@ export interface LiveLayerModule {
   refresh?: (viewer: Cesium.Viewer) => Promise<void> | void;
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
-
-function apiUrl(path: string): string {
-  return API_BASE ? `${API_BASE}${path}` : path;
-}
-
-function nowUtcLabel(): string {
-  return new Date().toISOString().slice(11, 16) + ' UTC';
+function formatDataTimestamp(iso: string | undefined, stale: boolean): string {
+  const hhmm =
+    iso && iso.length >= 16
+      ? iso.slice(11, 16) + ' UTC'
+      : new Date().toISOString().slice(11, 16) + ' UTC';
+  return stale ? `${hhmm} (cached)` : hhmm;
 }
 
 function capForQuality(quality: QualityLevel, low: number, med: number, high: number): number {
@@ -68,17 +67,8 @@ export function createEarthquakesLayer(): LiveLayerModule {
     store.setLiveLayerStatus('earthquakes', { loading: true, error: null, rateLimited: false });
 
     try {
-      const res = await fetch(apiUrl(`/api/live/earthquakes?range=${store.earthquakeRange}`));
-      if (!res.ok) {
-        throw new Error(`USGS feed failed (HTTP ${res.status})`);
-      }
-      const data = (await res.json()) as {
-        features?: Array<{
-          id: string;
-          properties: { mag?: number; place?: string; time?: number; url?: string };
-          geometry: { coordinates: [number, number, number] };
-        }>;
-      };
+      const env = await geoxisApi.getEarthquakes(store.earthquakeRange);
+      const data = env.data;
       if (!active) return;
 
       clearEntities(viewer);
@@ -127,7 +117,7 @@ export function createEarthquakesLayer(): LiveLayerModule {
       store.setLiveLayerStatus('earthquakes', {
         loading: false,
         error: null,
-        lastUpdatedLabel: nowUtcLabel(),
+        lastUpdatedLabel: formatDataTimestamp(env.fetchedAt, env.stale),
         count: entities.length,
       });
     } catch (err) {
@@ -263,11 +253,8 @@ export function createSatellitesLayer(): LiveLayerModule {
     store.setLiveLayerStatus('satellites', { loading: true, error: null, rateLimited: false });
 
     try {
-      const res = await fetch(apiUrl(`/api/live/tle?group=${store.satelliteGroup}`));
-      if (!res.ok) {
-        throw new Error(`CelesTrak TLE fetch failed (HTTP ${res.status})`);
-      }
-      const raw = await res.text();
+      const tleRes = await geoxisApi.getSatellitesTle(store.satelliteGroup);
+      const raw = tleRes.text;
       if (!active) return;
 
       clearAll(viewer);
@@ -329,7 +316,7 @@ export function createSatellitesLayer(): LiveLayerModule {
       store.setLiveLayerStatus('satellites', {
         loading: false,
         error: null,
-        lastUpdatedLabel: nowUtcLabel(),
+        lastUpdatedLabel: formatDataTimestamp(tleRes.fetchedAt, tleRes.stale),
         count: sats.length,
       });
     } catch (err) {
@@ -393,39 +380,8 @@ export function createFlightsLayer(): LiveLayerModule {
       const lomin = Math.max(-180, centerLon - 22).toFixed(1);
       const lomax = Math.min(180, centerLon + 22).toFixed(1);
 
-      const res = await fetch(
-        apiUrl(`/api/live/flights?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`)
-      );
-
-      if (res.status === 429) {
-        store.setLiveLayerStatus('flights', {
-          loading: false,
-          rateLimited: true,
-          error: 'OpenSky anonymous rate limit reached (HTTP 429). Retry shortly.',
-        });
-        return;
-      }
-      if (!res.ok) {
-        throw new Error(`OpenSky feed unavailable (HTTP ${res.status})`);
-      }
-
-      const data = (await res.json()) as {
-        states?: Array<
-          [
-            string, // icao24
-            string | null, // callsign
-            string, // origin_country
-            number | null,
-            number | null,
-            number | null, // lon
-            number | null, // lat
-            number | null, // baro_altitude (m)
-            boolean,
-            number | null, // velocity (m/s)
-            number | null, // true_track (deg)
-          ]
-        >;
-      };
+      const env = await geoxisApi.getFlights(`${lamin},${lomin},${lamax},${lomax}`);
+      const data = env.data;
       if (!active) return;
 
       const cap = capForQuality(store.quality, 60, 120, 200);
@@ -514,13 +470,15 @@ export function createFlightsLayer(): LiveLayerModule {
         loading: false,
         error: null,
         rateLimited: false,
-        lastUpdatedLabel: nowUtcLabel(),
+        lastUpdatedLabel: formatDataTimestamp(env.fetchedAt, env.stale),
         count: entityMap.size,
       });
     } catch (err) {
       if (!active) return;
+      const rateLimited = err instanceof ApiError && err.status === 429;
       store.setLiveLayerStatus('flights', {
         loading: false,
+        rateLimited,
         error: err instanceof Error ? err.message : 'Unable to load live flight telemetry.',
       });
     }
@@ -560,16 +518,8 @@ export function createWildfiresLayer(): LiveLayerModule {
     id: 'wildfires',
     async enable(viewer) {
       try {
-        const res = await fetch(
-          'https://eonet.gsfc.nasa.gov/api/v3/events?category=wildfires&limit=80&status=open'
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          events?: Array<{
-            title: string;
-            geometry?: Array<{ coordinates: [number, number] }>;
-          }>;
-        };
+        const env = await geoxisApi.getWildfires();
+        const data = env.data;
         entities.forEach((e) => viewer.entities.remove(e));
         entities = (data.events ?? []).slice(0, 120).flatMap((ev) => {
           const coords = ev.geometry?.[0]?.coordinates;

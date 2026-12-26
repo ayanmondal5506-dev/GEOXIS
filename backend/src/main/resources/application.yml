@@ -17,8 +17,18 @@ spring:
     redis:
       host: ${SPRING_REDIS_HOST:localhost}
       port: ${SPRING_REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
   cache:
-    type: ${GEOXIS_CACHE_TYPE:simple}
+    type: ${GEOXIS_CACHE_TYPE:redis}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
 
 springdoc:
   api-docs:
@@ -34,9 +44,29 @@ geoxis:
     model: ${CLAUDE_MODEL:claude-3-5-sonnet-latest}
   openweathermap:
     api-key: ${OPENWEATHERMAP_API_KEY:}
+  admin:
+    api-key: ${GEOXIS_ADMIN_KEY:dev-admin-key}
+  nominatim:
+    user-agent: ${NOMINATIM_USER_AGENT:GEOXIS-Explorer/1.0 (https://geoxis.app)}
+  cache:
+    namespace: geoxis:v1
+    ttl:
+      earthquakes-seconds: ${CACHE_TTL_EARTHQUAKES_SEC:120}
+      flights-seconds: ${CACHE_TTL_FLIGHTS_SEC:20}
+      satellites-seconds: ${CACHE_TTL_SATELLITES_SEC:21600}
+      weather-seconds: ${CACHE_TTL_WEATHER_SEC:600}
+      geocode-seconds: ${CACHE_TTL_GEOCODE_SEC:1209600}
+      clouds-seconds: ${CACHE_TTL_CLOUDS_SEC:10800}
+      gibs-historical-seconds: ${CACHE_TTL_GIBS_HISTORICAL_SEC:2592000}
+      gibs-recent-seconds: ${CACHE_TTL_GIBS_RECENT_SEC:1800}
+  gibs:
+    base-url: ${GIBS_BASE_URL:https://gibs.earthdata.nasa.gov/wmts/epsg3857/best}
+  rate-limit:
+    per-ip-per-minute: ${RATE_LIMIT_PER_IP_PER_MIN:90}
+    burst-capacity: ${RATE_LIMIT_BURST:30}
   jwt:
     secret: ${JWT_SECRET:geoxis-dev-only-jwt-secret-change-in-production-min-256-bits-9f4c}
     access-ttl-seconds: 900
     refresh-ttl-seconds: 604800
   cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:80}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:5174,http://localhost:80,http://localhost}

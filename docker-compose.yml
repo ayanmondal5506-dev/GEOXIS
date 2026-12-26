@@ -1,27 +1,44 @@
 # Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.
 services:
-  postgres:
-    image: postgis/postgis:16-3.4
-    environment:
-      POSTGRES_DB: geoxis
-      POSTGRES_USER: geoxis
-      POSTGRES_PASSWORD: geoxis_dev_password
-    ports:
-      - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U geoxis"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
+  # Phase 4 PostGIS service (left commented out in the minimal caching proxy setup):
+  # postgres:
+  #   image: postgis/postgis:16-3.4
+  #   environment:
+  #     POSTGRES_DB: ${POSTGRES_DB:-geoxis}
+  #     POSTGRES_USER: ${POSTGRES_USER:-geoxis}
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geoxis_dev_password}
+  #   ports:
+  #     - "5432:5432"
+  #   volumes:
+  #     - pgdata:/var/lib/postgresql/data
+  #   networks:
+  #     - geoxis-net
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-geoxis}"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10
 
   redis:
     image: redis:7-alpine
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:-geoxis-dev-redis-pass}
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
     ports:
       - "6379:6379"
+    networks:
+      - geoxis-net
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"${REDIS_PASSWORD:-geoxis-dev-redis-pass}\" ping | grep -q PONG"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -31,35 +48,62 @@ services:
     ports:
       - "8080:8080"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/geoxis
-      SPRING_DATASOURCE_USERNAME: geoxis
-      SPRING_DATASOURCE_PASSWORD: geoxis_dev_password
+      PORT: "8080"
       SPRING_REDIS_HOST: redis
-      GEOXIS_CACHE_TYPE: redis
+      SPRING_REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-geoxis-dev-redis-pass}
+      GEOXIS_CACHE_TYPE: ${GEOXIS_CACHE_TYPE:-redis}
       CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
       CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
       OPENWEATHERMAP_API_KEY: ${OPENWEATHERMAP_API_KEY:-}
-      JWT_SECRET: ${JWT_SECRET:-geoxis-dev-only-jwt-secret-change-in-production-min-256-bits-9f4c}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174,http://localhost:80}
+      GEOXIS_ADMIN_KEY: ${GEOXIS_ADMIN_KEY:-change-me-admin-key}
+      NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-GEOXIS-Explorer/1.0 (https://geoxis.app)}
+      CACHE_TTL_EARTHQUAKES_SEC: ${CACHE_TTL_EARTHQUAKES_SEC:-120}
+      CACHE_TTL_FLIGHTS_SEC: ${CACHE_TTL_FLIGHTS_SEC:-20}
+      CACHE_TTL_SATELLITES_SEC: ${CACHE_TTL_SATELLITES_SEC:-21600}
+      CACHE_TTL_WEATHER_SEC: ${CACHE_TTL_WEATHER_SEC:-600}
+      CACHE_TTL_GEOCODE_SEC: ${CACHE_TTL_GEOCODE_SEC:-1209600}
+      CACHE_TTL_CLOUDS_SEC: ${CACHE_TTL_CLOUDS_SEC:-10800}
+      RATE_LIMIT_PER_IP_PER_MIN: ${RATE_LIMIT_PER_IP_PER_MIN:-90}
+      RATE_LIMIT_BURST: ${RATE_LIMIT_BURST:-30}
+      JWT_SECRET: ${JWT_SECRET:-change-this-to-a-64-char-random-secret-in-production-9f4c}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,http://localhost:5174,http://localhost:80,http://localhost}
+    networks:
+      - geoxis-net
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 5
 
   frontend:
     build:
       context: ./frontend
       args:
         VITE_API_BASE_URL: ""
-        VITE_CESIUM_ION_TOKEN: ${VITE_CESIUM_ION_TOKEN:-}
     environment:
       PORT: "80"
       BACKEND_URL: "http://backend:8080"
     ports:
       - "5173:80"
+    networks:
+      - geoxis-net
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
 
-volumes:
-  pgdata:
+networks:
+  geoxis-net:
+    driver: bridge
+# volumes:
+#   pgdata:

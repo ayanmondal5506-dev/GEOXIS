@@ -10,8 +10,9 @@ interface ShortcutsModalProps {
 
 const SHORTCUTS = [
   { keys: 'Ctrl / Cmd + K', desc: 'Open command palette' },
+  { keys: 'T', desc: 'Toggle Time Machine' },
   { keys: 'L', desc: 'Toggle Layers drawer' },
-  { keys: 'S', desc: 'Toggle Sun panel' },
+  { keys: 'S', desc: 'Toggle Sun time panel' },
   { keys: 'R', desc: 'Reset camera to orbit' },
   { keys: '/', desc: 'Focus place search' },
   { keys: '?', desc: 'Show keyboard shortcuts' },

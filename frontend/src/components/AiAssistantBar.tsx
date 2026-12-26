@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Sparkles, Volume2, VolumeX, Send, X } from 'lucide-react';
 import { Panel } from './ui/Panel';
 import { useGlobeStore } from '../store/useGlobeStore';
+import { geoxisApi } from '../api/geoxisClient';
 import type { GlobeApi } from '../types/globe';
 
 interface AiAssistantBarProps {
@@ -64,16 +65,12 @@ export function AiAssistantBar({
     // Fly to place via Nominatim
     const placeQuery = lower.replace(/^(fly to|go to|show|zoom to)\s+/i, '');
     try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(
-          placeQuery
-        )}`
-      );
-      const data = (await res.json()) as Array<{
-        display_name: string;
-        lat: string;
-        lon: string;
-      }>;
+      const results = await geoxisApi.searchPlaces(placeQuery);
+      const data = results.map((item) => ({
+        display_name: item.displayName,
+        lat: String(item.latitude),
+        lon: String(item.longitude),
+      }));
       if (data[0]) {
         globeRef.current?.flyTo({
           latitude: Number.parseFloat(data[0].lat),

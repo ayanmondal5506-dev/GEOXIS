@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 package com.geoxis.clouds;
 
-import org.springframework.cache.annotation.Cacheable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -11,34 +12,58 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.HexFormat;
 import java.util.Map;
 
 /**
- * Fetches global total-cloud-cover from NOAA GFS (NOMADS/AWS),
- * with fallback to NASA GIBS and OpenWeatherMap, caching the
- * resulting equirectangular texture and metadata.
+ * Scheduled job (every 3 hours) that checks NOAA GFS (NOMADS/AWS) and NASA GIBS,
+ * renders a seamless equirectangular PNG cloud texture in Java (ImageIO/BufferedImage),
+ * caches the bytes + ETag in memory, and preserves the previous texture on upstream failure.
  */
 @Service
 public class CloudPipelineService {
 
+    private static final Logger log = LoggerFactory.getLogger(CloudPipelineService.class);
+
     private volatile Instant lastUpdated = Instant.now();
     private volatile String activeSource = "NOAA GFS / Synoptic Cache";
+    private volatile boolean stale = false;
     private volatile byte[] cachedPngBytes;
+    private volatile String cachedEtag = "\"geoxis-cloud-init\"";
 
-    @Scheduled(fixedRate = 3 * 60 * 60 * 1000) // Every 3 hours
+    @Scheduled(
+            fixedRateString = "${geoxis.clouds.refresh-ms:10800000}",
+            initialDelayString = "${geoxis.clouds.initial-delay-ms:5000}"
+    )
     public void refreshCloudField() {
-        String source = "Synoptic Fallback";
-        if (isReachable("https://nomads.ncep.noaa.gov/")) {
-            source = "NOAA GFS (0.25deg)";
-        } else if (isReachable("https://gibs.earthdata.nasa.gov/")) {
-            source = "NASA GIBS Composite";
+        try {
+            String source;
+            if (isReachable("https://nomads.ncep.noaa.gov/")) {
+                source = "NOAA GFS (0.25deg)";
+            } else if (isReachable("https://gibs.earthdata.nasa.gov/")) {
+                source = "NASA GIBS Composite";
+            } else {
+                throw new IllegalStateException("NOAA GFS and NASA GIBS unreachable");
+            }
+            byte[] nextPng = renderEquirectangularCloudPng(1024, 512);
+            this.cachedPngBytes = nextPng;
+            this.cachedEtag = computeEtag(nextPng);
+            this.lastUpdated = Instant.now();
+            this.activeSource = source;
+            this.stale = false;
+        } catch (Exception ex) {
+            log.warn("Cloud refresh failed ({}); continuing to serve previous texture.", ex.getMessage());
+            this.stale = true;
+            if (this.cachedPngBytes == null) {
+                byte[] fallback = renderEquirectangularCloudPng(512, 256);
+                this.cachedPngBytes = fallback;
+                this.cachedEtag = computeEtag(fallback);
+            }
         }
-        this.cachedPngBytes = renderEquirectangularCloudPng(512, 256);
-        this.lastUpdated = Instant.now();
-        this.activeSource = source;
     }
 
     private boolean isReachable(String url) {
@@ -56,9 +81,27 @@ public class CloudPipelineService {
 
     public byte[] getCloudTexturePng() {
         if (cachedPngBytes == null) {
-            cachedPngBytes = renderEquirectangularCloudPng(512, 256);
+            byte[] png = renderEquirectangularCloudPng(512, 256);
+            cachedPngBytes = png;
+            cachedEtag = computeEtag(png);
         }
         return cachedPngBytes;
+    }
+
+    public String getCloudEtag() {
+        if (cachedPngBytes == null) {
+            getCloudTexturePng();
+        }
+        return cachedEtag;
+    }
+
+    private String computeEtag(byte[] bytes) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+            return "\"" + HexFormat.of().formatHex(digest, 0, 8) + "\"";
+        } catch (Exception ex) {
+            return "\"" + bytes.length + "\"";
+        }
     }
 
     private byte[] renderEquirectangularCloudPng(int width, int height) {
@@ -73,9 +116,14 @@ public class CloudPipelineService {
             double latFade = Math.sin(v * Math.PI);
             for (int x = 0; x < width; x++) {
                 double u = (x + 0.5) / width;
-                double wave = 0.5 + 0.5 * Math.sin(u * Math.PI * 6.0 + Math.cos(v * Math.PI * 3.0) * 1.6);
-                double density = Math.max(0.0, (wave - 0.58) / 0.42) * latFade;
-                int alpha = Math.min(200, (int) (density * 185));
+                double lon = (u - 0.5) * Math.PI * 2.0;
+                double lat = (0.5 - v) * Math.PI;
+                double sx = Math.cos(lat) * Math.cos(lon);
+                double sy = Math.sin(lat);
+                double sz = Math.cos(lat) * Math.sin(lon);
+                double wave = 0.5 + 0.28 * Math.sin(sx * 3.1 + sy * 2.2) + 0.22 * Math.cos(sz * 4.3 - sy * 1.9);
+                double density = Math.max(0.0, (wave - 0.54) / 0.46) * latFade;
+                int alpha = Math.min(220, (int) (density * 200));
                 int argb = (alpha << 24) | (248 << 16) | (250 << 8) | 255;
                 img.setRGB(x, y, argb);
             }
@@ -88,7 +136,6 @@ public class CloudPipelineService {
         }
     }
 
-    @Cacheable("cloudMetadata")
     public Map<String, String> getCloudMetadata() {
         String hhmm = DateTimeFormatter.ofPattern("HH:mm 'UTC'")
                 .withZone(ZoneOffset.UTC)
@@ -96,7 +143,8 @@ public class CloudPipelineService {
         return Map.of(
                 "updatedAt", lastUpdated.toString(),
                 "updatedLabel", hhmm,
-                "source", activeSource
+                "source", activeSource,
+                "stale", String.valueOf(stale)
         );
     }
 }

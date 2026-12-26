@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 import { create } from 'zustand';
+import type { GibsResolvedLayer } from '../api/geoxisClient';
+import { detectInitialDeviceQuality } from '../utils/deviceProfile';
 import type {
   CameraState,
   EarthquakeRange,
@@ -8,6 +10,10 @@ import type {
   QualityLevel,
   SatelliteGroup,
   SelectedEntityInfo,
+  TimeMachineMode,
+  TimeMachineProductMode,
+  TimeMachineSpeed,
+  TimeMachineStep,
 } from '../types/globe';
 
 export interface SelectedLocation {
@@ -32,11 +38,15 @@ const DEFAULT_LAYER_STATUS: LiveLayerStatus = {
 
 interface GlobeUIState {
   isReady: boolean;
+  hasIonToken: boolean;
   error: string | null;
   camera: CameraState;
   fps: number;
   sunLighting: boolean;
   quality: QualityLevel;
+  qualityAutoReason: string;
+  qualityUserOverride: boolean;
+  tabVisible: boolean;
   showClouds: boolean;
   cloudOpacity: number;
   cloudUpdatedLabel: string;
@@ -58,12 +68,33 @@ interface GlobeUIState {
   selectedLocation: SelectedLocation | null;
   previousCamera: CameraState | null;
   savedPlaces: SavedPlace[];
+  timeMachineOpen: boolean;
+  timeMachineEnabled: boolean;
+  timeMachineMode: TimeMachineMode;
+  timeMachineProductMode: TimeMachineProductMode;
+  imageryDate: string;
+  compareDateA: string;
+  compareDateB: string;
+  compareSplitPosition: number;
+  imageryOpacity: number;
+  playbackPlaying: boolean;
+  playbackSpeed: TimeMachineSpeed;
+  playbackStep: TimeMachineStep;
+  activeStoryId: string | null;
+  timeMachineLoading: boolean;
+  timeMachineRemainingTiles: number;
+  timeMachineError: string | null;
+  timeMachineOffline: boolean;
+  timeMachinePrimaryMeta: GibsResolvedLayer | null;
+  timeMachineCompareMeta: GibsResolvedLayer | null;
   setReady: (ready: boolean) => void;
+  setHasIonToken: (hasIonToken: boolean) => void;
   setError: (error: string | null) => void;
   setCamera: (camera: CameraState) => void;
   setFps: (fps: number) => void;
   setSunLighting: (enabled: boolean) => void;
-  setQuality: (quality: QualityLevel) => void;
+  setQuality: (quality: QualityLevel, manual?: boolean, reason?: string) => void;
+  setTabVisible: (visible: boolean) => void;
   setShowClouds: (show: boolean) => void;
   setCloudOpacity: (opacity: number) => void;
   setCloudMeta: (label: string, source: string) => void;
@@ -84,10 +115,34 @@ interface GlobeUIState {
   setSelectedLocation: (loc: SelectedLocation | null) => void;
   setPreviousCamera: (cam: CameraState | null) => void;
   addSavedPlace: (place: SavedPlace) => void;
+  setTimeMachineOpen: (open: boolean) => void;
+  setTimeMachineEnabled: (enabled: boolean) => void;
+  setTimeMachineMode: (mode: TimeMachineMode) => void;
+  setTimeMachineProductMode: (mode: TimeMachineProductMode) => void;
+  setImageryDate: (date: string) => void;
+  setCompareDateA: (date: string) => void;
+  setCompareDateB: (date: string) => void;
+  setCompareSplitPosition: (pos: number) => void;
+  setImageryOpacity: (opacity: number) => void;
+  setPlaybackPlaying: (playing: boolean) => void;
+  setPlaybackSpeed: (speed: TimeMachineSpeed) => void;
+  setPlaybackStep: (step: TimeMachineStep) => void;
+  setActiveStoryId: (id: string | null) => void;
+  setTimeMachineStatus: (patch: {
+    loading?: boolean;
+    remainingTiles?: number;
+    error?: string | null;
+    offline?: boolean;
+    primaryMeta?: GibsResolvedLayer | null;
+    compareMeta?: GibsResolvedLayer | null;
+  }) => void;
 }
+
+const INITIAL_QUALITY = detectInitialDeviceQuality();
 
 export const useGlobeStore = create<GlobeUIState>((set) => ({
   isReady: false,
+  hasIonToken: false,
   error: null,
   camera: {
     latitude: 20,
@@ -98,8 +153,11 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   },
   fps: 60,
   sunLighting: true,
-  quality: 'high',
-  showClouds: true,
+  quality: INITIAL_QUALITY.quality,
+  qualityAutoReason: INITIAL_QUALITY.reason,
+  qualityUserOverride: false,
+  tabVisible: typeof document !== 'undefined' ? document.visibilityState === 'visible' : true,
+  showClouds: INITIAL_QUALITY.quality !== 'low',
   cloudOpacity: 0.72,
   cloudUpdatedLabel: new Date().toISOString().slice(11, 16) + ' UTC',
   cloudSource: 'Procedural synoptic fallback',
@@ -124,12 +182,38 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   selectedLocation: null,
   previousCamera: null,
   savedPlaces: [],
+  timeMachineOpen: false,
+  timeMachineEnabled: false,
+  timeMachineMode: 'single',
+  timeMachineProductMode: 'auto',
+  imageryDate: new Date().toISOString().slice(0, 10),
+  compareDateA: '2012-08-15',
+  compareDateB: '2024-08-15',
+  compareSplitPosition: 0.5,
+  imageryOpacity: 1.0,
+  playbackPlaying: false,
+  playbackSpeed: 'normal',
+  playbackStep: 'month',
+  activeStoryId: null,
+  timeMachineLoading: false,
+  timeMachineRemainingTiles: 0,
+  timeMachineError: null,
+  timeMachineOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  timeMachinePrimaryMeta: null,
+  timeMachineCompareMeta: null,
   setReady: (isReady) => set({ isReady }),
+  setHasIonToken: (hasIonToken) => set({ hasIonToken }),
   setError: (error) => set({ error }),
   setCamera: (camera) => set({ camera }),
   setFps: (fps) => set({ fps }),
   setSunLighting: (sunLighting) => set({ sunLighting }),
-  setQuality: (quality) => set({ quality }),
+  setQuality: (quality, manual = true, reason) =>
+    set({
+      quality,
+      qualityUserOverride: manual,
+      qualityAutoReason: reason ?? (manual ? `Manual: ${quality}` : INITIAL_QUALITY.reason),
+    }),
+  setTabVisible: (tabVisible) => set({ tabVisible }),
   setShowClouds: (showClouds) => set({ showClouds }),
   setCloudOpacity: (cloudOpacity) => set({ cloudOpacity }),
   setCloudMeta: (cloudUpdatedLabel, cloudSource) =>
@@ -161,5 +245,40 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
       savedPlaces: s.savedPlaces.some((p) => p.id === place.id)
         ? s.savedPlaces
         : [...s.savedPlaces, place],
+    })),
+  setTimeMachineOpen: (timeMachineOpen) => set({ timeMachineOpen }),
+  setTimeMachineEnabled: (timeMachineEnabled) =>
+    set((s) => ({
+      timeMachineEnabled,
+      timeMachinePrimaryMeta: timeMachineEnabled ? s.timeMachinePrimaryMeta : null,
+      timeMachineCompareMeta: timeMachineEnabled ? s.timeMachineCompareMeta : null,
+    })),
+  setTimeMachineMode: (timeMachineMode) =>
+    set({
+      timeMachineMode,
+      timeMachinePrimaryMeta: null,
+      timeMachineCompareMeta: null,
+    }),
+  setTimeMachineProductMode: (timeMachineProductMode) => set({ timeMachineProductMode }),
+  setImageryDate: (imageryDate) => set({ imageryDate }),
+  setCompareDateA: (compareDateA) => set({ compareDateA }),
+  setCompareDateB: (compareDateB) => set({ compareDateB }),
+  setCompareSplitPosition: (compareSplitPosition) => set({ compareSplitPosition }),
+  setImageryOpacity: (imageryOpacity) => set({ imageryOpacity }),
+  setPlaybackPlaying: (playbackPlaying) => set({ playbackPlaying }),
+  setPlaybackSpeed: (playbackSpeed) => set({ playbackSpeed }),
+  setPlaybackStep: (playbackStep) => set({ playbackStep }),
+  setActiveStoryId: (activeStoryId) => set({ activeStoryId }),
+  setTimeMachineStatus: (patch) =>
+    set((s) => ({
+      timeMachineLoading: patch.loading !== undefined ? patch.loading : s.timeMachineLoading,
+      timeMachineRemainingTiles:
+        patch.remainingTiles !== undefined ? patch.remainingTiles : s.timeMachineRemainingTiles,
+      timeMachineError: patch.error !== undefined ? patch.error : s.timeMachineError,
+      timeMachineOffline: patch.offline !== undefined ? patch.offline : s.timeMachineOffline,
+      timeMachinePrimaryMeta:
+        patch.primaryMeta !== undefined ? patch.primaryMeta : s.timeMachinePrimaryMeta,
+      timeMachineCompareMeta:
+        patch.compareMeta !== undefined ? patch.compareMeta : s.timeMachineCompareMeta,
     })),
 }));

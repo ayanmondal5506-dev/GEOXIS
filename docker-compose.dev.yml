@@ -1,0 +1,23 @@
+# Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.
+# Hot-reload development override: docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+services:
+  frontend:
+    build:
+      context: ./frontend
+      target: build
+    command: ["sh", "-c", "npm run dev -- --host 0.0.0.0 --port 5173"]
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/index.html:/app/index.html
+      - ./frontend/vite.config.ts:/app/vite.config.ts
+    environment:
+      BACKEND_URL: "http://backend:8080"
+      VITE_API_BASE_URL: ""
+    ports:
+      - "5173:5173"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:5173/"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5

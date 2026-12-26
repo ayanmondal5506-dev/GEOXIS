@@ -7,11 +7,16 @@ export function LandingPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  // Preserve root deep links (?lat=...&lon=...) by forwarding to /app
+  // Preserve root deep links (?lat=...&lon=... or ?tm=1) by forwarding to /app, and prefetch /app idle chunk
   useEffect(() => {
-    if (searchParams.has('lat') && searchParams.has('lon')) {
+    if ((searchParams.has('lat') && searchParams.has('lon')) || searchParams.get('tm') === '1') {
       navigate(`/app?${searchParams.toString()}`, { replace: true });
+      return;
     }
+    const timer = window.setTimeout(() => {
+      void import('./GlobeExplorer');
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [navigate, searchParams]);
 
   return (

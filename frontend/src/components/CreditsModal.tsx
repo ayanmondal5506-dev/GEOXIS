@@ -12,6 +12,7 @@ interface CreditsModalProps {
 }
 
 const STATIC_SOURCES = [
+  { name: 'NASA EOSDIS GIBS (VIIRS SIPS, MODIS MODAPS & Blue Marble Next Gen)', role: 'Daily historical & monthly Earth imagery (Time Machine)' },
   { name: 'NASA (Blue Marble, Black Marble, GIBS, LRO)', role: 'Global surface & night city lights imagery' },
   { name: 'NOAA GFS (NOMADS / AWS Open Data)', role: 'Global total cloud cover pipeline' },
   { name: 'OpenFreeMap, OpenStreetMap contributors & Nominatim', role: '2D vector & raster map tiles & reverse geocoding' },
@@ -39,6 +40,10 @@ export function CreditsModal({
   const showMoon = useGlobeStore((s) => s.showMoon);
   const selectedLocation = useGlobeStore((s) => s.selectedLocation);
   const cloudSource = useGlobeStore((s) => s.cloudSource);
+  const hasIonToken = useGlobeStore((s) => s.hasIonToken);
+  const timeMachineEnabled = useGlobeStore((s) => s.timeMachineEnabled);
+  const timeMachinePrimaryMeta = useGlobeStore((s) => s.timeMachinePrimaryMeta);
+  const timeMachineCompareMeta = useGlobeStore((s) => s.timeMachineCompareMeta);
 
   useEffect(() => {
     if (!open) return;
@@ -52,7 +57,7 @@ export function CreditsModal({
   }, [open, onMountCredits]);
 
   const activeCredits: string[] = [
-    import.meta.env.VITE_CESIUM_ION_TOKEN
+    hasIonToken
       ? 'Cesium ion World Imagery & World Terrain'
       : 'Esri World Imagery (Base Globe)',
   ];
@@ -63,6 +68,21 @@ export function CreditsModal({
   if (showWildfires) activeCredits.push('NASA EONET Wildfires');
   if (showFlights) activeCredits.push('OpenSky Network Live Flights');
   if (showMoon) activeCredits.push('Lunar Ephemeris Position');
+  if (timeMachineEnabled) {
+    if (timeMachinePrimaryMeta) {
+      activeCredits.push(
+        `Time Machine: ${timeMachinePrimaryMeta.instrumentCredit} (${timeMachinePrimaryMeta.resolvedDate})`
+      );
+    }
+    if (timeMachineCompareMeta) {
+      activeCredits.push(
+        `Time Machine Compare: ${timeMachineCompareMeta.instrumentCredit} (${timeMachineCompareMeta.resolvedDate})`
+      );
+    }
+    if (!timeMachinePrimaryMeta && !timeMachineCompareMeta) {
+      activeCredits.push('NASA EOSDIS GIBS (VIIRS SIPS / MODIS MODAPS / Blue Marble)');
+    }
+  }
   if (selectedLocation) activeCredits.push('OpenStreetMap, Nominatim & Open-Meteo (Local Map)');
 
   return (

@@ -5,6 +5,23 @@ export type LiveLayerId = 'earthquakes' | 'satellites' | 'flights';
 export type EarthquakeRange = 'day' | 'week';
 export type SatelliteGroup = 'stations' | 'starlink';
 
+export type TimeMachineMode = 'single' | 'compare';
+export type TimeMachineSpeed = 'slow' | 'normal' | 'fast';
+export type TimeMachineStep = 'day' | 'month';
+export type TimeMachineProductMode = 'auto' | 'daily' | 'monthly';
+
+export interface TimeMachineStory {
+  id: string;
+  title: string;
+  subtitle: string;
+  latitude: number;
+  longitude: number;
+  altitudeMeters: number;
+  dateA: string;
+  dateB: string;
+  defaultMode: TimeMachineMode;
+}
+
 export interface LiveLayerStatus {
   loading: boolean;
   error: string | null;
@@ -66,6 +83,21 @@ export interface AnnotationInput {
   description?: string;
 }
 
+export interface TimeMachinePerfSnapshot {
+  fps: number;
+  quality: QualityLevel;
+  qualityReason: string;
+  resolutionScale: number;
+  firstImageryPaintMs: number | null;
+  lastDateTileBytes: number;
+  lastDateTileCount: number;
+  lruHits: number;
+  lruSize: number;
+  abortedRequests: number;
+  cachedFramesCount: number;
+  imageryLayersCount: number;
+}
+
 export interface GlobeApi {
   flyTo: (options: FlyToOptions) => void;
   zoomIn: () => void;
@@ -79,6 +111,10 @@ export interface GlobeApi {
   addAnnotation: (annotation: AnnotationInput) => void;
   setLighting: (sunLightingEnabled: boolean) => void;
   setQuality: (quality: QualityLevel) => void;
+  setTimeMachineSplit: (splitPosition: number) => void;
+  setTimeMachineOpacity: (opacity: number) => void;
+  preloadTimeMachineBatch: (items: Array<{ date: string; stepSeq?: number }>) => void;
+  retryTimeMachine: () => void;
   getCameraState: () => CameraState | null;
   mountCredits: (target: HTMLElement | null) => void;
 }

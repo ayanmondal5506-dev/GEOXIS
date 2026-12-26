@@ -1,0 +1,60 @@
+{
+  "generatedAt": "2026-12-26T17:29:26.604Z",
+  "targetUrl": "http://127.0.0.1:4173/app",
+  "results": [
+    {
+      "name": "Desktop (1280x800, Unthrottled)",
+      "fps": 28,
+      "rafFps": 20,
+      "quality": "low",
+      "qualityReason": "Auto: Low (2 fps startup probe)",
+      "resolutionScale": 1,
+      "firstImageryPaintMs": 4178,
+      "dateSwitchTileKb": 373,
+      "swipeReloadBytes": 0,
+      "baseHeapMb": 10.7,
+      "peakHeapMb": 36,
+      "extraHeapMb": 25.3,
+      "endHeapMb": 36.6,
+      "layersAfterExit": 3,
+      "layersBeforeLoop": 5,
+      "abortedRequests": 64
+    },
+    {
+      "name": "Mobile (390x844, DPR 3, 4x CPU, Slow 4G)",
+      "fps": 44,
+      "rafFps": 36,
+      "quality": "low",
+      "qualityReason": "Auto: Low (14 fps startup probe)",
+      "resolutionScale": 0.85,
+      "firstImageryPaintMs": 1698,
+      "dateSwitchTileKb": 81,
+      "swipeReloadBytes": 0,
+      "baseHeapMb": 50,
+      "peakHeapMb": 31.7,
+      "extraHeapMb": -18.3,
+      "endHeapMb": 32.6,
+      "layersAfterExit": 3,
+      "layersBeforeLoop": 5,
+      "abortedRequests": 10
+    },
+    {
+      "name": "Mobile (390x844, DPR 3, 4x CPU, Fast 3G)",
+      "fps": 58,
+      "rafFps": 56,
+      "quality": "medium",
+      "qualityReason": "Auto: Medium (mobile screen)",
+      "resolutionScale": 1.25,
+      "firstImageryPaintMs": 1720,
+      "dateSwitchTileKb": 81,
+      "swipeReloadBytes": 0,
+      "baseHeapMb": 55.4,
+      "peakHeapMb": 44,
+      "extraHeapMb": -11.4,
+      "endHeapMb": 41.7,
+      "layersAfterExit": 3,
+      "layersBeforeLoop": 5,
+      "abortedRequests": 8
+    }
+  ]
+}

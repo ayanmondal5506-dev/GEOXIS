@@ -1,0 +1,9 @@
+target/
+.mvn/
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+*.log
+*.iml
+.idea/

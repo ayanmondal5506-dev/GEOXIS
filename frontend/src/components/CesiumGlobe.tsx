@@ -3,6 +3,8 @@ import { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { useGlobeStore } from '../store/useGlobeStore';
+import { geoxisApi } from '../api/geoxisClient';
+import { getDeviceProfile, getMaxResolutionScale } from '../utils/deviceProfile';
 import {
   createEarthquakesLayer,
   createFlightsLayer,
@@ -11,6 +13,10 @@ import {
   getEntityMeta,
   type LiveLayerModule,
 } from '../layers/liveLayers';
+import {
+  createTimeMachineController,
+  type TimeMachineController,
+} from '../layers/timeMachineLayer';
 import type {
   AnnotationInput,
   CameraState,
@@ -24,8 +30,7 @@ interface CesiumGlobeProps {
   retryKey: number;
 }
 
-function createStarfieldSkybox(): Cesium.SkyBox {
-  const size = 1024;
+function createStarfieldSkybox(size = 1024): Cesium.SkyBox {
   const faces = Array.from({ length: 6 }, (_, faceIdx) => {
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -223,6 +228,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
     const gridEntitiesRef = useRef<Cesium.Entity[]>([]);
     const orbitEntitiesRef = useRef<Cesium.Entity[]>([]);
     const liveLayersRef = useRef<Record<string, LiveLayerModule>>({});
+    const timeMachineRef = useRef<TimeMachineController | null>(null);
     const syncCloudAlphaRef = useRef<() => void>(() => {});
 
     const setReady = useGlobeStore((s) => s.setReady);
@@ -390,27 +396,55 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       setQuality(quality: QualityLevel) {
         const viewer = viewerRef.current;
         if (!viewer) return;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const { isPhone } = getDeviceProfile();
         const state = useGlobeStore.getState();
+        viewer.resolutionScale = getMaxResolutionScale(quality);
         if (quality === 'low') {
-          viewer.resolutionScale = 0.75;
           viewer.scene.globe.maximumScreenSpaceError = 3.5;
+          viewer.scene.globe.preloadSiblings = false;
           if (cloudLayerRef.current) cloudLayerRef.current.show = false;
           if (nightLayerRef.current) nightLayerRef.current.show = false;
         } else if (quality === 'medium') {
-          viewer.resolutionScale = Math.min(dpr, 1.25);
-          viewer.scene.globe.maximumScreenSpaceError = 2.0;
+          viewer.scene.globe.maximumScreenSpaceError = isPhone ? 2.5 : 2.0;
+          viewer.scene.globe.preloadSiblings = !isPhone;
           if (cloudLayerRef.current) cloudLayerRef.current.show = state.showClouds;
           if (nightLayerRef.current)
             nightLayerRef.current.show = state.showNightLights && state.sunLighting;
         } else {
-          viewer.resolutionScale = dpr;
-          viewer.scene.globe.maximumScreenSpaceError = 1.5;
+          viewer.scene.globe.maximumScreenSpaceError = isPhone ? 1.8 : 1.5;
+          viewer.scene.globe.preloadSiblings = !isPhone;
           if (cloudLayerRef.current) cloudLayerRef.current.show = state.showClouds;
           if (nightLayerRef.current)
             nightLayerRef.current.show = state.showNightLights && state.sunLighting;
         }
         syncCloudAlphaRef.current();
+      },
+      setTimeMachineSplit(splitPosition: number) {
+        const viewer = viewerRef.current;
+        if (!viewer || !timeMachineRef.current) return;
+        timeMachineRef.current.setSplitPosition(viewer, splitPosition);
+      },
+      setTimeMachineOpacity(opacity: number) {
+        timeMachineRef.current?.setOpacity(opacity);
+      },
+      preloadTimeMachineBatch(items: Array<{ date: string; stepSeq?: number }>) {
+        const viewer = viewerRef.current;
+        if (!viewer || !timeMachineRef.current) return;
+        const s = useGlobeStore.getState();
+        const carto = viewer.camera.positionCartographic;
+        void timeMachineRef.current.preloadDates(
+          viewer,
+          items,
+          s.timeMachineProductMode,
+          Cesium.Math.toDegrees(carto.latitude),
+          Cesium.Math.toDegrees(carto.longitude),
+          s.quality
+        );
+      },
+      retryTimeMachine() {
+        const viewer = viewerRef.current;
+        if (!viewer || !timeMachineRef.current) return;
+        void timeMachineRef.current.syncFromStore(viewer);
       },
       getCameraState(): CameraState | null {
         const viewer = viewerRef.current;
@@ -443,16 +477,12 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       setReady(false);
       setError(null);
 
-      const ionToken = import.meta.env.VITE_CESIUM_ION_TOKEN as
-        | string
-        | undefined;
-      if (ionToken && ionToken.trim().length > 0) {
-        Cesium.Ion.defaultAccessToken = ionToken.trim();
-      }
-
       const creditEl = document.createElement('div');
       creditContainerElRef.current = creditEl;
       hiddenCreditHostRef.current?.appendChild(creditEl);
+
+      const initialProfile = getDeviceProfile();
+      const initialQuality = useGlobeStore.getState().quality;
 
       let viewer: Cesium.Viewer;
       try {
@@ -470,8 +500,8 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           scene3DOnly: true,
           shouldAnimate: true,
           baseLayer: false,
-          msaaSamples: 4,
-          skyBox: createStarfieldSkybox(),
+          msaaSamples: initialProfile.isPhone || initialQuality === 'low' ? 1 : 4,
+          skyBox: createStarfieldSkybox(initialProfile.isPhone ? 512 : 1024),
           creditContainer: creditEl,
           creditViewport: creditViewportRef.current ?? undefined,
         });
@@ -489,7 +519,19 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         wildfires: createWildfiresLayer(),
         flights: createFlightsLayer(),
       };
-      viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+      timeMachineRef.current = createTimeMachineController();
+      viewer.resolutionScale = getMaxResolutionScale(initialQuality);
+      viewer.scene.globe.maximumScreenSpaceError =
+        initialQuality === 'low'
+          ? 3.5
+          : initialQuality === 'medium'
+          ? initialProfile.isPhone
+            ? 2.5
+            : 2.0
+          : initialProfile.isPhone
+          ? 1.8
+          : 1.5;
+      viewer.scene.globe.preloadSiblings = !initialProfile.isPhone && initialQuality !== 'low';
       viewer.scene.backgroundColor = Cesium.Color.BLACK;
       viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#061529');
       viewer.scene.highDynamicRange = false;
@@ -542,16 +584,20 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       const syncCloudAlpha = () => {
         const layer = cloudLayerRef.current;
         if (!layer) return;
+        const state = useGlobeStore.getState();
+        if (state.timeMachineEnabled) {
+          layer.alpha = 0;
+          return;
+        }
         const h = viewer.camera.positionCartographic.height;
         const fade = Cesium.Math.clamp((h - 350_000) / 1_500_000, 0, 1);
-        const state = useGlobeStore.getState();
         layer.alpha = state.cloudOpacity * fade;
       };
       syncCloudAlphaRef.current = syncCloudAlpha;
 
       // React to store changes without re-rendering CesiumGlobe
       const unsubscribeStore = useGlobeStore.subscribe((state, prev) => {
-        if (state.cloudOpacity !== prev.cloudOpacity) {
+        if (state.cloudOpacity !== prev.cloudOpacity || state.timeMachineEnabled !== prev.timeMachineEnabled) {
           syncCloudAlpha();
         }
         if (prev.selectedLocation !== null && state.selectedLocation === null) {
@@ -563,7 +609,66 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         if (state.satelliteGroup !== prev.satelliteGroup && state.showSatellites) {
           void liveLayersRef.current.satellites?.refresh?.(viewer);
         }
+        if (state.imageryOpacity !== prev.imageryOpacity) {
+          timeMachineRef.current?.setOpacity(state.imageryOpacity);
+        }
+        if (state.compareSplitPosition !== prev.compareSplitPosition) {
+          timeMachineRef.current?.setSplitPosition(viewer, state.compareSplitPosition);
+        }
+        const tmChanged =
+          state.timeMachineEnabled !== prev.timeMachineEnabled ||
+          state.timeMachineMode !== prev.timeMachineMode ||
+          state.timeMachineProductMode !== prev.timeMachineProductMode ||
+          state.imageryDate !== prev.imageryDate ||
+          state.compareDateA !== prev.compareDateA ||
+          state.compareDateB !== prev.compareDateB ||
+          (state.timeMachineEnabled && state.quality !== prev.quality);
+        if (tmChanged) {
+          void timeMachineRef.current?.syncFromStore(viewer);
+        }
+        if (state.quality !== prev.quality) {
+          const { isPhone } = getDeviceProfile();
+          viewer.resolutionScale = getMaxResolutionScale(state.quality);
+          viewer.scene.globe.preloadSiblings = !isPhone && state.quality !== 'low';
+          if (state.quality === 'low') {
+            viewer.scene.globe.maximumScreenSpaceError = 3.5;
+            if (cloudLayerRef.current) cloudLayerRef.current.show = false;
+            if (nightLayerRef.current) nightLayerRef.current.show = false;
+          } else {
+            viewer.scene.globe.maximumScreenSpaceError =
+              state.quality === 'medium' ? (isPhone ? 2.5 : 2.0) : isPhone ? 1.8 : 1.5;
+            if (cloudLayerRef.current) cloudLayerRef.current.show = state.showClouds;
+            if (nightLayerRef.current)
+              nightLayerRef.current.show = state.showNightLights && state.sunLighting;
+          }
+          syncCloudAlpha();
+        }
       });
+
+      const onResize = () => {
+        if (!disposed && viewerRef.current) {
+          viewerRef.current.resolutionScale = getMaxResolutionScale(
+            useGlobeStore.getState().quality
+          );
+        }
+      };
+      window.addEventListener('resize', onResize, { passive: true });
+
+      const onOnline = () => {
+        useGlobeStore.getState().setTimeMachineStatus({ offline: false });
+        if (useGlobeStore.getState().timeMachineEnabled) {
+          void timeMachineRef.current?.syncFromStore(viewer);
+        }
+      };
+      const onOffline = () => {
+        useGlobeStore.getState().setTimeMachineStatus({
+          offline: true,
+          loading: false,
+          error: 'Offline: historical NASA GIBS tiles require a network connection.',
+        });
+      };
+      window.addEventListener('online', onOnline);
+      window.addEventListener('offline', onOffline);
 
       // Moon with real simplified ephemeris position
       const moonEntity = viewer.entities.add({
@@ -638,7 +743,17 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       // Layer stack (bottom -> top): Base imagery -> Night city lights -> Seamless clouds
       const initLayers = async () => {
         try {
-          if (ionToken && ionToken.trim().length > 0) {
+          const [ionToken, cloudMetaResult] = await Promise.all([
+            geoxisApi.getCesiumToken(),
+            geoxisApi.getCloudMetadata().catch(() => null),
+          ]);
+          if (disposed) return;
+          if (ionToken.length > 0) {
+            Cesium.Ion.defaultAccessToken = ionToken;
+          }
+          useGlobeStore.getState().setHasIonToken(ionToken.length > 0);
+
+          if (ionToken.length > 0) {
             const worldImagery = await Cesium.createWorldImageryAsync({
               style: Cesium.IonWorldImageryStyle.AERIAL,
             });
@@ -672,7 +787,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           if (!disposed) {
             try {
               const nightProvider =
-                ionToken && ionToken.trim().length > 0
+                ionToken.length > 0
                   ? await Cesium.IonImageryProvider.fromAssetId(3812)
                   : new Cesium.UrlTemplateImageryProvider({
                       url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_CityLights_2012/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg',
@@ -700,16 +815,33 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
             }
           }
 
-          // Seamless global cloud ImageryLayer (sun-lit, zero ellipsoid mesh artifacts)
+          // Seamless global cloud ImageryLayer from backend NOAA GFS PNG (with local procedural fallback)
           if (!disposed) {
-            const cloudDataUrl = createGlobalCloudTexture(1024, 512);
-            const cloudProvider = await Cesium.SingleTileImageryProvider.fromUrl(
-              cloudDataUrl,
-              {
-                rectangle: Cesium.Rectangle.MAX_VALUE,
-                credit: new Cesium.Credit('GEOXIS Cloud Layer (Procedural Fallback)'),
+            let cloudProvider: Cesium.SingleTileImageryProvider;
+            try {
+              const meta = cloudMetaResult ?? (await geoxisApi.getCloudMetadata());
+              if (!disposed && meta.updatedLabel) {
+                useGlobeStore.getState().setCloudMeta(meta.updatedLabel, meta.source);
               }
-            );
+              cloudProvider = await Cesium.SingleTileImageryProvider.fromUrl(
+                geoxisApi.getCloudTextureUrl(),
+                {
+                  rectangle: Cesium.Rectangle.MAX_VALUE,
+                  credit: new Cesium.Credit(meta.source || 'NOAA GFS Cloud Cover'),
+                }
+              );
+            } catch {
+              const cw = initialProfile.isPhone ? 512 : 1024;
+              const ch = initialProfile.isPhone ? 256 : 512;
+              const cloudDataUrl = createGlobalCloudTexture(cw, ch);
+              cloudProvider = await Cesium.SingleTileImageryProvider.fromUrl(
+                cloudDataUrl,
+                {
+                  rectangle: Cesium.Rectangle.MAX_VALUE,
+                  credit: new Cesium.Credit('GEOXIS Cloud Layer (Procedural Fallback)'),
+                }
+              );
+            }
             if (!disposed) {
               const cloudLayer = viewer.imageryLayers.addImageryProvider(cloudProvider);
               cloudLayer.dayAlpha = 1.0;
@@ -830,7 +962,13 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
 
       const onVisibilityChange = () => {
         if (disposed || !viewerRef.current) return;
-        viewerRef.current.useDefaultRenderLoop = document.visibilityState === 'visible';
+        const visible = document.visibilityState === 'visible';
+        viewerRef.current.useDefaultRenderLoop = visible;
+        const s = useGlobeStore.getState();
+        s.setTabVisible(visible);
+        if (!visible && s.playbackPlaying) {
+          s.setPlaybackPlaying(false);
+        }
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -838,8 +976,16 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         if (disposed || !viewerRef.current) return;
         const now = Date.now();
         const alt = viewer.camera.positionCartographic.height;
-        const hasSelection = useGlobeStore.getState().selectedLocation !== null;
-        if (now - lastInteraction > 8000 && alt > 2_000_000 && !hasSelection) {
+        const s = useGlobeStore.getState();
+        const hasSelection = s.selectedLocation !== null;
+        if (
+          !initialProfile.isPhone &&
+          s.quality !== 'low' &&
+          now - lastInteraction > 8000 &&
+          alt > 2_000_000 &&
+          !hasSelection &&
+          !s.timeMachineEnabled
+        ) {
           viewer.scene.camera.rotate(Cesium.Cartesian3.UNIT_Z, -0.00018);
         }
         // Throttle UTC clock string updates to ~2 Hz to avoid unnecessary UI re-renders
@@ -871,13 +1017,47 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
 
       let frameCount = 0;
       let lastFpsSample = performance.now();
+      let probeStartMs: number | null = null;
+      let probeFrames = 0;
+      let probeEvaluated = false;
+
       const removePostRender = viewer.scene.postRender.addEventListener(() => {
         if (disposed) return;
         frameCount += 1;
         const now = performance.now();
+        const s = useGlobeStore.getState();
+
+        // Short 2.5s startup FPS probe after globe becomes ready: downgrade to Low if FPS < 24
+        if (!probeEvaluated && s.isReady && s.tabVisible) {
+          if (probeStartMs === null) {
+            probeStartMs = now;
+            probeFrames = 0;
+          } else {
+            probeFrames += 1;
+            const probeElapsed = now - probeStartMs;
+            if (probeElapsed >= 2500) {
+              probeEvaluated = true;
+              const avgProbeFps = (probeFrames * 1000) / probeElapsed;
+              if (!s.qualityUserOverride && avgProbeFps < 24 && s.quality !== 'low') {
+                s.setQuality(
+                  'low',
+                  false,
+                  `Auto: Low (${Math.round(avgProbeFps)} fps startup probe)`
+                );
+              }
+            }
+          }
+        }
+
         if (now - lastFpsSample >= 1000) {
           const measured = Math.round((frameCount * 1000) / (now - lastFpsSample));
           setFps(measured);
+          if (window.__GEOXIS_PERF__) {
+            window.__GEOXIS_PERF__.fps = measured;
+            window.__GEOXIS_PERF__.quality = s.quality;
+            window.__GEOXIS_PERF__.qualityReason = s.qualityAutoReason;
+            window.__GEOXIS_PERF__.resolutionScale = viewer.resolutionScale;
+          }
           frameCount = 0;
           lastFpsSample = now;
         }
@@ -894,12 +1074,17 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         container.removeEventListener('pointerup', onPointerUp);
         container.removeEventListener('wheel', markInteracted);
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('online', onOnline);
+        window.removeEventListener('offline', onOffline);
         removeTick();
         removePostRender();
         removeChanged();
         removeMoveEnd();
         Object.values(liveLayersRef.current).forEach((layer) => layer.dispose(viewer));
         liveLayersRef.current = {};
+        timeMachineRef.current?.dispose(viewer);
+        timeMachineRef.current = null;
         viewer.destroy();
         viewerRef.current = null;
         creditContainerElRef.current?.remove();

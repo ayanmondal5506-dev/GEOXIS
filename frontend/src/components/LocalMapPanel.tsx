@@ -17,13 +17,12 @@ import {
   RotateCcw,
   AlertTriangle,
 } from 'lucide-react';
+import { geoxisApi } from '../api/geoxisClient';
 import type { SelectedLocation } from '../store/useGlobeStore';
 
 if (typeof maplibregl.setWorkerUrl === 'function') {
   maplibregl.setWorkerUrl('/maplibreStatic/maplibre-gl-worker.mjs');
 }
-
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 
 interface LocalMapPanelProps {
   location: SelectedLocation;
@@ -45,6 +44,7 @@ interface WeatherData {
   windSpeed: number;
   condition: string;
   localTimeLabel: string;
+  staleLabel: string | null;
   hourly: HourlyForecastItem[];
 }
 
@@ -140,21 +140,10 @@ export function LocalMapPanel({
   const loadGeocode = useCallback(async () => {
     setGeoLoading(true);
     setGeoError(null);
-    const proxyUrl = `${API_BASE}/api/live/reverse?lat=${location.latitude.toFixed(4)}&lon=${location.longitude.toFixed(4)}`;
-    const directUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${location.latitude.toFixed(4)}&lon=${location.longitude.toFixed(4)}`;
 
     try {
-      let res = await fetch(proxyUrl);
-      if (!res.ok) {
-        res = await fetch(directUrl);
-      }
-      if (!res.ok) {
-        throw new Error(`Geocoder unavailable (HTTP ${res.status})`);
-      }
-      const data = (await res.json()) as {
-        display_name?: string;
-        address?: { country?: string; city?: string; town?: string; village?: string; state?: string };
-      };
+      const env = await geoxisApi.reverseGeocode(location.latitude, location.longitude);
+      const data = env.data ?? {};
       const shortPlace =
         data.address?.city ??
         data.address?.town ??
@@ -163,7 +152,10 @@ export function LocalMapPanel({
         data.display_name?.split(',')[0] ??
         `${location.latitude.toFixed(4)}°, ${location.longitude.toFixed(4)}°`;
 
-      setPlaceTitle(data.display_name ?? shortPlace);
+      const staleSuffix = env.stale
+        ? ` (cached ${env.fetchedAt.slice(11, 16)} UTC)`
+        : '';
+      setPlaceTitle((data.display_name ?? shortPlace) + staleSuffix);
       setCountryName(data.address?.country ?? '');
     } catch (err) {
       setGeoError(err instanceof Error ? err.message : 'Unable to resolve place name.');
@@ -178,28 +170,10 @@ export function LocalMapPanel({
     setWeatherLoading(true);
     setWeatherError(null);
     try {
-      const url = `https://api.open-meteo.com/v1/forecast?latitude=${location.latitude.toFixed(4)}&longitude=${location.longitude.toFixed(4)}&current=temperature_2m,relative_humidity_2m,weather_code,cloud_cover,wind_speed_10m&hourly=temperature_2m,weather_code&forecast_hours=6&timezone=auto`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`Weather unavailable (HTTP ${res.status})`);
-      }
-      const data = (await res.json()) as {
-        utc_offset_seconds?: number;
-        current?: {
-          temperature_2m?: number;
-          relative_humidity_2m?: number;
-          weather_code?: number;
-          cloud_cover?: number;
-          wind_speed_10m?: number;
-        };
-        hourly?: {
-          time?: string[];
-          temperature_2m?: number[];
-          weather_code?: number[];
-        };
-      };
+      const env = await geoxisApi.getWeather(location.latitude, location.longitude);
+      const data = env.data;
 
-      if (!data.current) {
+      if (!data?.current) {
         throw new Error('No weather data returned.');
       }
 
@@ -223,6 +197,7 @@ export function LocalMapPanel({
         windSpeed: data.current.wind_speed_10m ?? 0,
         condition: describeWmoCode(data.current.weather_code),
         localTimeLabel,
+        staleLabel: env.stale ? `Stale cache (${env.fetchedAt.slice(11, 16)} UTC)` : null,
         hourly,
       });
     } catch (err) {
@@ -370,7 +345,9 @@ export function LocalMapPanel({
           <div className="mt-3 space-y-2 rounded-xl bg-slate-900/70 p-2.5 text-xs">
             <div className="flex items-center justify-between text-[11px] text-slate-300">
               <span className="font-medium text-slate-100">{weather.condition}</span>
-              <span className="text-slate-400">Open-Meteo</span>
+              <span className="text-slate-400">
+                {weather.staleLabel ?? 'Open-Meteo'}
+              </span>
             </div>
             <div className="grid grid-cols-4 gap-1.5 text-center">
               <div>

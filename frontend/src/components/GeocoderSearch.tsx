@@ -1,17 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import { Search, Loader2, MapPin, X } from 'lucide-react';
+import { geoxisApi } from '../api/geoxisClient';
 import type { GeocodeResult } from '../types/globe';
 
 interface GeocoderSearchProps {
   onSelectLocation: (result: GeocodeResult) => void;
-}
-
-interface NominatimItem {
-  place_id: number;
-  display_name: string;
-  lat: string;
-  lon: string;
-  type?: string;
 }
 
 export function GeocoderSearch({ onSelectLocation }: GeocoderSearchProps) {
@@ -29,25 +22,7 @@ export function GeocoderSearch({ onSelectLocation }: GeocoderSearchProps) {
     setError(null);
 
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(
-        trimmed
-      )}`;
-      const res = await fetch(url, {
-        headers: {
-          Accept: 'application/json',
-        },
-      });
-      if (!res.ok) {
-        throw new Error(`Search failed (${res.status})`);
-      }
-      const data = (await res.json()) as NominatimItem[];
-      const mapped: GeocodeResult[] = data.map((item) => ({
-        id: String(item.place_id),
-        displayName: item.display_name,
-        latitude: Number.parseFloat(item.lat),
-        longitude: Number.parseFloat(item.lon),
-        type: item.type ?? 'location',
-      }));
+      const mapped = await geoxisApi.searchPlaces(trimmed);
       setResults(mapped);
       if (mapped.length === 0) {
         setError('No locations found.');

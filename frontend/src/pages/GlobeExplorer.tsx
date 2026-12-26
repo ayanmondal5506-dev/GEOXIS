@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Sun, Moon, Keyboard } from 'lucide-react';
+import { Layers, Sun, Moon, Keyboard, History } from 'lucide-react';
 import { CesiumGlobe } from '../components/CesiumGlobe';
 import { LoadingScreen } from '../components/LoadingScreen';
 import { ErrorOverlay } from '../components/ErrorOverlay';
@@ -15,10 +15,12 @@ import { ShortcutsModal } from '../components/ShortcutsModal';
 import { CreditsModal } from '../components/CreditsModal';
 import { EntityInfoCard } from '../components/EntityInfoCard';
 import { AiAssistantBar } from '../components/AiAssistantBar';
+import { TimeMachinePanel } from '../components/TimeMachinePanel';
+import { CompareDivider } from '../components/CompareDivider';
 import { Panel } from '../components/ui/Panel';
 import { useGlobeStore } from '../store/useGlobeStore';
 import { getSubsolarPoint } from '../utils/solar';
-import type { GeocodeResult, GlobeApi, QualityLevel } from '../types/globe';
+import type { GeocodeResult, GlobeApi, QualityLevel, TimeMachineStory } from '../types/globe';
 
 function formatCoord(val: number, pos: string, neg: string): string {
   return `${Math.abs(val).toFixed(1)}° ${val >= 0 ? pos : neg}`;
@@ -39,6 +41,16 @@ export function GlobeExplorer() {
   const utcIso = useGlobeStore((s) => s.utcIso);
   const selectedLocation = useGlobeStore((s) => s.selectedLocation);
   const selectedEntityInfo = useGlobeStore((s) => s.selectedEntityInfo);
+  const camera = useGlobeStore((s) => s.camera);
+  const timeMachineOpen = useGlobeStore((s) => s.timeMachineOpen);
+  const timeMachineEnabled = useGlobeStore((s) => s.timeMachineEnabled);
+  const timeMachineMode = useGlobeStore((s) => s.timeMachineMode);
+  const imageryDate = useGlobeStore((s) => s.imageryDate);
+  const compareDateA = useGlobeStore((s) => s.compareDateA);
+  const compareDateB = useGlobeStore((s) => s.compareDateB);
+  const compareSplit = useGlobeStore((s) => s.compareSplitPosition);
+  const imageryOpacity = useGlobeStore((s) => s.imageryOpacity);
+  const activeStoryId = useGlobeStore((s) => s.activeStoryId);
 
   const setSunLighting = useGlobeStore((s) => s.setSunLighting);
   const setQuality = useGlobeStore((s) => s.setQuality);
@@ -46,6 +58,16 @@ export function GlobeExplorer() {
   const setPreviousCamera = useGlobeStore((s) => s.setPreviousCamera);
   const setSelectedEntityInfo = useGlobeStore((s) => s.setSelectedEntityInfo);
   const addSavedPlace = useGlobeStore((s) => s.addSavedPlace);
+  const setTimeMachineOpen = useGlobeStore((s) => s.setTimeMachineOpen);
+  const setTimeMachineEnabled = useGlobeStore((s) => s.setTimeMachineEnabled);
+  const setTimeMachineMode = useGlobeStore((s) => s.setTimeMachineMode);
+  const setImageryDate = useGlobeStore((s) => s.setImageryDate);
+  const setCompareDateA = useGlobeStore((s) => s.setCompareDateA);
+  const setCompareDateB = useGlobeStore((s) => s.setCompareDateB);
+  const setCompareSplit = useGlobeStore((s) => s.setCompareSplitPosition);
+  const setImageryOpacity = useGlobeStore((s) => s.setImageryOpacity);
+  const setActiveStoryId = useGlobeStore((s) => s.setActiveStoryId);
+  const setPlaybackPlaying = useGlobeStore((s) => s.setPlaybackPlaying);
 
   const subsolar = useMemo(() => {
     const d = new Date(utcIso);
@@ -54,9 +76,11 @@ export function GlobeExplorer() {
 
   useEffect(() => {
     if (!isReady) return;
+    const params = new URLSearchParams(window.location.search);
+    const hasDeepLink = params.has('lat') || params.has('lon') || params.get('tm') === '1';
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const played = sessionStorage.getItem('geoxis_intro_played');
-    if (reduced || played) return;
+    if (reduced || played || hasDeepLink) return;
     sessionStorage.setItem('geoxis_intro_played', '1');
     globeRef.current?.flyTo({
       latitude: 22,
@@ -72,16 +96,60 @@ export function GlobeExplorer() {
     const params = new URLSearchParams(window.location.search);
     const lat = Number.parseFloat(params.get('lat') ?? '');
     const lon = Number.parseFloat(params.get('lon') ?? '');
-    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    const alt = Number.parseFloat(params.get('alt') ?? '');
+    const isTm = params.get('tm') === '1';
+    const isPin = params.get('pin') === '1' || (!isTm && Number.isFinite(lat) && Number.isFinite(lon));
+
+    if (isTm) {
+      const tmode = params.get('tmode') === 'compare' ? 'compare' : 'single';
+      const date = params.get('date');
+      const dateA = params.get('dateA');
+      const dateB = params.get('dateB');
+      const split = Number.parseFloat(params.get('split') ?? '');
+      const tmop = Number.parseFloat(params.get('tmop') ?? '');
+      const story = params.get('story');
+
+      setTimeMachineMode(tmode);
+      if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) setImageryDate(date);
+      if (dateA && /^\d{4}-\d{2}-\d{2}$/.test(dateA)) setCompareDateA(dateA);
+      if (dateB && /^\d{4}-\d{2}-\d{2}$/.test(dateB)) setCompareDateB(dateB);
+      if (Number.isFinite(split)) setCompareSplit(Math.max(0.05, Math.min(0.95, split)));
+      if (Number.isFinite(tmop)) setImageryOpacity(Math.max(0.15, Math.min(1, tmop)));
+      if (story) setActiveStoryId(story);
+      setTimeMachineOpen(true);
+      setTimeMachineEnabled(true);
+    }
+
+    if (isPin && Number.isFinite(lat) && Number.isFinite(lon)) {
       setSelectedLocation({ latitude: lat, longitude: lon });
       globeRef.current?.flyTo({
         latitude: lat,
         longitude: lon,
-        altitudeMeters: 45_000,
+        altitudeMeters: Number.isFinite(alt) ? alt : 45_000,
         durationSeconds: 1.5,
       });
+    } else if (isTm && Number.isFinite(lat) && Number.isFinite(lon)) {
+      globeRef.current?.flyTo({
+        latitude: lat,
+        longitude: lon,
+        altitudeMeters: Number.isFinite(alt) ? alt : 650_000,
+        pitchDegrees: -90,
+        durationSeconds: 1.6,
+      });
     }
-  }, [isReady, setSelectedLocation]);
+  }, [
+    isReady,
+    setActiveStoryId,
+    setCompareDateA,
+    setCompareDateB,
+    setCompareSplit,
+    setImageryDate,
+    setImageryOpacity,
+    setSelectedLocation,
+    setTimeMachineEnabled,
+    setTimeMachineMode,
+    setTimeMachineOpen,
+  ]);
 
   const handleResetCamera = useCallback(() => {
     const prev = useGlobeStore.getState().previousCamera;
@@ -97,18 +165,78 @@ export function GlobeExplorer() {
     });
   }, [setPreviousCamera, setSelectedLocation]);
 
-  // Keep URL search params (?lat=&lon=) synced with selectedLocation for deep links
+  // Keep URL search params synced (throttled) for both LocalMap pin & Time Machine deep links
   useEffect(() => {
-    const url = new URL(window.location.href);
-    if (selectedLocation) {
-      url.searchParams.set('lat', selectedLocation.latitude.toFixed(4));
-      url.searchParams.set('lon', selectedLocation.longitude.toFixed(4));
-    } else {
-      url.searchParams.delete('lat');
-      url.searchParams.delete('lon');
-    }
-    window.history.replaceState({}, '', url.toString());
-  }, [selectedLocation]);
+    const timer = window.setTimeout(() => {
+      const url = new URL(window.location.href);
+      if (selectedLocation) {
+        url.searchParams.set('lat', selectedLocation.latitude.toFixed(4));
+        url.searchParams.set('lon', selectedLocation.longitude.toFixed(4));
+        url.searchParams.set('pin', '1');
+        url.searchParams.delete('alt');
+      } else if (timeMachineEnabled) {
+        url.searchParams.set('lat', camera.latitude.toFixed(4));
+        url.searchParams.set('lon', camera.longitude.toFixed(4));
+        url.searchParams.set('alt', String(Math.round(camera.altitudeMeters)));
+        url.searchParams.delete('pin');
+      } else {
+        url.searchParams.delete('lat');
+        url.searchParams.delete('lon');
+        url.searchParams.delete('alt');
+        url.searchParams.delete('pin');
+      }
+
+      if (timeMachineEnabled) {
+        url.searchParams.set('tm', '1');
+        url.searchParams.set('tmode', timeMachineMode);
+        if (timeMachineMode === 'single') {
+          url.searchParams.set('date', imageryDate);
+          url.searchParams.delete('dateA');
+          url.searchParams.delete('dateB');
+          url.searchParams.delete('split');
+        } else {
+          url.searchParams.delete('date');
+          url.searchParams.set('dateA', compareDateA);
+          url.searchParams.set('dateB', compareDateB);
+          url.searchParams.set('split', compareSplit.toFixed(2));
+        }
+        if (imageryOpacity < 0.99) {
+          url.searchParams.set('tmop', imageryOpacity.toFixed(2));
+        } else {
+          url.searchParams.delete('tmop');
+        }
+        if (activeStoryId) {
+          url.searchParams.set('story', activeStoryId);
+        } else {
+          url.searchParams.delete('story');
+        }
+      } else {
+        url.searchParams.delete('tm');
+        url.searchParams.delete('tmode');
+        url.searchParams.delete('date');
+        url.searchParams.delete('dateA');
+        url.searchParams.delete('dateB');
+        url.searchParams.delete('split');
+        url.searchParams.delete('tmop');
+        url.searchParams.delete('story');
+      }
+      window.history.replaceState({}, '', url.toString());
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [
+    activeStoryId,
+    camera.altitudeMeters,
+    camera.latitude,
+    camera.longitude,
+    compareDateA,
+    compareDateB,
+    compareSplit,
+    imageryDate,
+    imageryOpacity,
+    selectedLocation,
+    timeMachineEnabled,
+    timeMachineMode,
+  ]);
 
   const toggleSunLighting = useCallback(() => {
     const next = !useGlobeStore.getState().sunLighting;
@@ -193,6 +321,12 @@ export function GlobeExplorer() {
         toggleLayersDrawer();
       } else if (e.key.toLowerCase() === 's') {
         toggleSunPanel();
+      } else if (e.key.toLowerCase() === 't') {
+        const nextOpen = !useGlobeStore.getState().timeMachineOpen;
+        setTimeMachineOpen(nextOpen);
+        if (nextOpen && !useGlobeStore.getState().timeMachineEnabled) {
+          setTimeMachineEnabled(true);
+        }
       } else if (e.key.toLowerCase() === 'r') {
         handleResetCamera();
       } else if (e.key === '?') {
@@ -239,9 +373,41 @@ export function GlobeExplorer() {
   };
 
   const handleQuality = (q: QualityLevel) => {
-    setQuality(q);
+    setQuality(q, true);
     globeRef.current?.setQuality(q);
   };
+
+  const handleSelectStory = useCallback(
+    (story: TimeMachineStory) => {
+      setPlaybackPlaying(false);
+      setActiveStoryId(story.id);
+      setTimeMachineMode(story.defaultMode);
+      setCompareDateA(story.dateA);
+      setCompareDateB(story.dateB);
+      setImageryDate(story.dateB);
+      setCompareSplit(0.5);
+      setTimeMachineOpen(true);
+      setTimeMachineEnabled(true);
+      globeRef.current?.flyTo({
+        latitude: story.latitude,
+        longitude: story.longitude,
+        altitudeMeters: story.altitudeMeters,
+        pitchDegrees: -90,
+        durationSeconds: 1.6,
+      });
+    },
+    [
+      setActiveStoryId,
+      setCompareDateA,
+      setCompareDateB,
+      setCompareSplit,
+      setImageryDate,
+      setPlaybackPlaying,
+      setTimeMachineEnabled,
+      setTimeMachineMode,
+      setTimeMachineOpen,
+    ]
+  );
 
   const handleToggleLayerFromPalette = (layerId: string) => {
     const state = useGlobeStore.getState();
@@ -283,6 +449,7 @@ export function GlobeExplorer() {
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-black">
       <CesiumGlobe ref={globeRef} retryKey={retryKey} />
+      <CompareDivider />
 
       <LoadingScreen visible={!isReady && !error} />
 
@@ -323,8 +490,8 @@ export function GlobeExplorer() {
           <button
             type="button"
             onClick={toggleSunPanel}
-            title="Sun & day/night lighting (S)"
-            aria-label="Toggle sun and lighting panel"
+            title="Sun time & day/night lighting (S)"
+            aria-label="Toggle sun time and lighting panel"
             aria-expanded={sunOpen}
             className={`glass-panel flex h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-slate-200 transition hover:border-geoxis-cyan/60 hover:text-geoxis-cyan ${
               sunOpen ? 'border-geoxis-cyan/60 text-geoxis-cyan' : ''
@@ -335,7 +502,27 @@ export function GlobeExplorer() {
             ) : (
               <Moon className="h-4 w-4 text-slate-400" />
             )}
-            <span className="hidden sm:inline">Sun</span>
+            <span className="hidden sm:inline">Sun time</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !timeMachineOpen;
+              setTimeMachineOpen(next);
+              if (next && !timeMachineEnabled) setTimeMachineEnabled(true);
+            }}
+            title="Time Machine historical imagery (T)"
+            aria-label="Toggle Time Machine historical imagery"
+            aria-expanded={timeMachineOpen}
+            className={`glass-panel flex h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium transition hover:border-geoxis-cyan/60 hover:text-geoxis-cyan ${
+              timeMachineEnabled || timeMachineOpen
+                ? 'border-geoxis-cyan/60 text-geoxis-cyan'
+                : 'text-slate-200'
+            }`}
+          >
+            <History className="h-4 w-4 text-geoxis-cyan" />
+            <span className="hidden sm:inline">History</span>
           </button>
 
           <button
@@ -359,7 +546,7 @@ export function GlobeExplorer() {
               className="glass-panel-solid absolute right-0 top-[3.25rem] w-64 text-xs text-slate-200"
             >
               <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-geoxis-cyan">
-                Solar Lighting
+                Sun Time &amp; Lighting
               </div>
               <label className="flex min-h-[36px] cursor-pointer items-center justify-between">
                 <span>Day/night terminator</span>
@@ -372,7 +559,7 @@ export function GlobeExplorer() {
               </label>
               <div className="mt-2 space-y-1 border-t border-geoxis-cyan/15 pt-2 font-mono text-[11px]">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">UTC</span>
+                  <span className="text-slate-400">Sun time (UTC)</span>
                   <span className="text-slate-100">{utcIso.slice(11, 19)}Z</span>
                 </div>
                 <div className="flex justify-between">
@@ -480,19 +667,37 @@ export function GlobeExplorer() {
       </aside>
 
       <footer
-        className={`pointer-events-none fixed bottom-8 left-4 z-20 flex flex-wrap-reverse items-end justify-between gap-2 transition-all duration-200 ${
-          layersOpen ? 'right-16 sm:right-[24.5rem]' : 'right-16'
-        }`}
+        className={`pointer-events-none fixed bottom-3 left-3 z-20 flex flex-col gap-2 transition-all duration-200 ${
+          layersOpen ? 'right-16 sm:right-[21.5rem]' : 'right-16'
+        } ${selectedLocation ? 'sm:left-[24.25rem]' : ''}`}
       >
-        <div className="pointer-events-auto hidden sm:block">
-          <TelemetryHud />
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div className="pointer-events-auto hidden sm:block">
+            <TelemetryHud />
+          </div>
+          {!timeMachineOpen && (
+            <div className="pointer-events-auto mx-auto sm:mx-0">
+              <TimeMachinePanel
+                onRetry={() => globeRef.current?.retryTimeMachine()}
+                onPreloadBatch={(items) => globeRef.current?.preloadTimeMachineBatch(items)}
+                onSelectStory={handleSelectStory}
+              />
+            </div>
+          )}
+          <div className="pointer-events-auto ml-auto">
+            <AiAssistantBar
+              globeRef={globeRef}
+              onToggleLayer={(id, enabled) => globeRef.current?.toggleLayer(id, enabled)}
+            />
+          </div>
         </div>
-        <div className="pointer-events-auto ml-auto">
-          <AiAssistantBar
-            globeRef={globeRef}
-            onToggleLayer={(id, enabled) => globeRef.current?.toggleLayer(id, enabled)}
+        {timeMachineOpen && (
+          <TimeMachinePanel
+            onRetry={() => globeRef.current?.retryTimeMachine()}
+            onPreloadBatch={(items) => globeRef.current?.preloadTimeMachineBatch(items)}
+            onSelectStory={handleSelectStory}
           />
-        </div>
+        )}
       </footer>
     </main>
   );

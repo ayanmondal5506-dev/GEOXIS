@@ -51,6 +51,7 @@ export function LayersDrawer({
   const showFlights = useGlobeStore((s) => s.showFlights);
   const liveStatus = useGlobeStore((s) => s.liveStatus);
   const quality = useGlobeStore((s) => s.quality);
+  const qualityAutoReason = useGlobeStore((s) => s.qualityAutoReason);
 
   const setShowClouds = useGlobeStore((s) => s.setShowClouds);
   const setCloudOpacity = useGlobeStore((s) => s.setCloudOpacity);
@@ -380,8 +381,13 @@ export function LayersDrawer({
               </div>
 
               <div>
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-geoxis-cyan">
-                  Render quality
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-geoxis-cyan">
+                    Render quality
+                  </span>
+                  <span className="truncate text-[10px] text-slate-400" title={qualityAutoReason}>
+                    {qualityAutoReason}
+                  </span>
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(['low', 'medium', 'high'] as const).map((q) => (

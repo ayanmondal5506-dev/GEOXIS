@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Search, Compass, Layers, Sun, LocateFixed, RotateCcw, MapPin } from 'lucide-react';
 import { Panel } from './ui/Panel';
+import { geoxisApi } from '../api/geoxisClient';
 import type { GeocodeResult } from '../types/globe';
 
 interface CommandAction {
@@ -58,29 +59,8 @@ export function CommandPalette({
     const timer = setTimeout(async () => {
       setLoadingPlaces(true);
       try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=4&q=${encodeURIComponent(
-            trimmed
-          )}`
-        );
-        if (res.ok) {
-          const data = (await res.json()) as Array<{
-            place_id: number;
-            display_name: string;
-            lat: string;
-            lon: string;
-            type?: string;
-          }>;
-          setPlaces(
-            data.map((d) => ({
-              id: String(d.place_id),
-              displayName: d.display_name,
-              latitude: Number.parseFloat(d.lat),
-              longitude: Number.parseFloat(d.lon),
-              type: d.type ?? 'place',
-            }))
-          );
-        }
+        const results = await geoxisApi.searchPlaces(trimmed);
+        setPlaces(results.slice(0, 4));
       } catch {
         // Ignore network errors in palette
       } finally {
