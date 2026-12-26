@@ -78,6 +78,15 @@ function liveDataDevProxyPlugin(): Plugin {
               20_000,
               'application/json'
             );
+          } else if (reqUrl.pathname === '/reverse') {
+            const lat = Number.parseFloat(reqUrl.searchParams.get('lat') ?? '0').toFixed(3);
+            const lon = Number.parseFloat(reqUrl.searchParams.get('lon') ?? '0').toFixed(3);
+            result = await fetchCached(
+              `rev:${lat},${lon}`,
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}`,
+              3_600_000,
+              'application/json'
+            );
           }
 
           if (!result) {

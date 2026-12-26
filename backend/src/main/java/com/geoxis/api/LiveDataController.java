@@ -44,4 +44,14 @@ public class LiveDataController {
                 .cacheControl(CacheControl.maxAge(Duration.ofSeconds(20)).cachePublic())
                 .body(liveDataService.getFlights(key, lamin, lomin, lamax, lomax));
     }
+
+    @GetMapping(value = "/reverse", produces = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<String> reverse(
+            @RequestParam double lat,
+            @RequestParam double lon) {
+        String key = String.format("%.3f,%.3f", lat, lon);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePublic())
+                .body(liveDataService.reverseGeocode(key, lat, lon));
+    }
 }

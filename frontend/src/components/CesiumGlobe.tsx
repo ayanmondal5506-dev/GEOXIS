@@ -790,17 +790,28 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
             viewer.scene.globe.ellipsoid
           );
           if (cartesian) {
-            useGlobeStore.getState().setSelectedEntityInfo(null);
+            const store = useGlobeStore.getState();
+            store.setSelectedEntityInfo(null);
+            if (!store.previousCamera) {
+              const cur = viewer.camera.positionCartographic;
+              store.setPreviousCamera({
+                latitude: Cesium.Math.toDegrees(cur.latitude),
+                longitude: Cesium.Math.toDegrees(cur.longitude),
+                altitudeMeters: Math.max(1000, cur.height),
+                headingDegrees: Cesium.Math.toDegrees(viewer.camera.heading),
+                pitchDegrees: Cesium.Math.toDegrees(viewer.camera.pitch),
+              });
+            }
             const carto = Cesium.Cartographic.fromCartesian(cartesian);
             const lat = Cesium.Math.toDegrees(carto.latitude);
             const lon = Cesium.Math.toDegrees(carto.longitude);
-            useGlobeStore.getState().setSelectedLocation({ latitude: lat, longitude: lon });
+            store.setSelectedLocation({ latitude: lat, longitude: lon });
             viewer.entities.removeById('geoxis-tap-pin');
             viewer.entities.add({
               id: 'geoxis-tap-pin',
               position: Cesium.Cartesian3.fromDegrees(lon, lat),
               point: {
-                pixelSize: 9,
+                pixelSize: 10,
                 color: Cesium.Color.fromCssColorString('#22C5E8'),
                 outlineColor: Cesium.Color.WHITE,
                 outlineWidth: 2,

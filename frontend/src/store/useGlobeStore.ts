@@ -56,6 +56,7 @@ interface GlobeUIState {
   selectedEntityInfo: SelectedEntityInfo | null;
   utcIso: string;
   selectedLocation: SelectedLocation | null;
+  previousCamera: CameraState | null;
   savedPlaces: SavedPlace[];
   setReady: (ready: boolean) => void;
   setError: (error: string | null) => void;
@@ -81,6 +82,7 @@ interface GlobeUIState {
   setSelectedEntityInfo: (info: SelectedEntityInfo | null) => void;
   setUtcIso: (iso: string) => void;
   setSelectedLocation: (loc: SelectedLocation | null) => void;
+  setPreviousCamera: (cam: CameraState | null) => void;
   addSavedPlace: (place: SavedPlace) => void;
 }
 
@@ -120,6 +122,7 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   selectedEntityInfo: null,
   utcIso: new Date().toISOString(),
   selectedLocation: null,
+  previousCamera: null,
   savedPlaces: [],
   setReady: (isReady) => set({ isReady }),
   setError: (error) => set({ error }),
@@ -152,6 +155,7 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   setSelectedEntityInfo: (selectedEntityInfo) => set({ selectedEntityInfo }),
   setUtcIso: (utcIso) => set({ utcIso }),
   setSelectedLocation: (selectedLocation) => set({ selectedLocation }),
+  setPreviousCamera: (previousCamera) => set({ previousCamera }),
   addSavedPlace: (place) =>
     set((s) => ({
       savedPlaces: s.savedPlaces.some((p) => p.id === place.id)

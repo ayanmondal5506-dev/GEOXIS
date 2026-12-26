@@ -46,6 +46,24 @@ public class LiveDataService {
         }
     }
 
+    @Cacheable(value = "reverseGeocode", key = "#coordKey")
+    public String reverseGeocode(String coordKey, double lat, double lon) {
+        String url = String.format(
+                "https://nominatim.openstreetmap.org/reverse?format=json&lat=%.4f&lon=%.4f",
+                lat, lon
+        );
+        try {
+            String body = restClient.get()
+                    .uri(url)
+                    .header("User-Agent", "GEOXIS-Explorer/1.0")
+                    .retrieve()
+                    .body(String.class);
+            return body != null ? body : "{}";
+        } catch (Exception ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Reverse geocoding unavailable.");
+        }
+    }
+
     private String fetchString(String url) {
         try {
             String body = restClient.get().uri(url).retrieve().body(String.class);

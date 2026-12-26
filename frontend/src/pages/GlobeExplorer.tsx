@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Sun, Moon, Keyboard } from 'lucide-react';
 import { CesiumGlobe } from '../components/CesiumGlobe';
 import { LoadingScreen } from '../components/LoadingScreen';
@@ -7,8 +7,9 @@ import { ErrorOverlay } from '../components/ErrorOverlay';
 import { GeocoderSearch } from '../components/GeocoderSearch';
 import { CameraControls } from '../components/CameraControls';
 import { TelemetryHud } from '../components/TelemetryHud';
-import { LocalMapPanel } from '../components/LocalMapPanel';
 import { LayersDrawer } from '../components/LayersDrawer';
+
+const LocalMapPanel = lazy(() => import('../components/LocalMapPanel'));
 import { CommandPalette } from '../components/CommandPalette';
 import { ShortcutsModal } from '../components/ShortcutsModal';
 import { CreditsModal } from '../components/CreditsModal';
@@ -42,6 +43,7 @@ export function GlobeExplorer() {
   const setSunLighting = useGlobeStore((s) => s.setSunLighting);
   const setQuality = useGlobeStore((s) => s.setQuality);
   const setSelectedLocation = useGlobeStore((s) => s.setSelectedLocation);
+  const setPreviousCamera = useGlobeStore((s) => s.setPreviousCamera);
   const setSelectedEntityInfo = useGlobeStore((s) => s.setSelectedEntityInfo);
   const addSavedPlace = useGlobeStore((s) => s.addSavedPlace);
 
@@ -82,15 +84,31 @@ export function GlobeExplorer() {
   }, [isReady, setSelectedLocation]);
 
   const handleResetCamera = useCallback(() => {
+    const prev = useGlobeStore.getState().previousCamera;
     setSelectedLocation(null);
+    setPreviousCamera(null);
     globeRef.current?.flyTo({
-      latitude: 22,
-      longitude: 15,
-      altitudeMeters: 14_500_000,
-      pitchDegrees: -90,
-      durationSeconds: 1.6,
+      latitude: prev?.latitude ?? 22,
+      longitude: prev?.longitude ?? 15,
+      altitudeMeters: prev?.altitudeMeters ?? 14_500_000,
+      headingDegrees: prev?.headingDegrees ?? 0,
+      pitchDegrees: prev?.pitchDegrees ?? -90,
+      durationSeconds: 1.5,
     });
-  }, [setSelectedLocation]);
+  }, [setPreviousCamera, setSelectedLocation]);
+
+  // Keep URL search params (?lat=&lon=) synced with selectedLocation for deep links
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (selectedLocation) {
+      url.searchParams.set('lat', selectedLocation.latitude.toFixed(4));
+      url.searchParams.set('lon', selectedLocation.longitude.toFixed(4));
+    } else {
+      url.searchParams.delete('lat');
+      url.searchParams.delete('lon');
+    }
+    window.history.replaceState({}, '', url.toString());
+  }, [selectedLocation]);
 
   const toggleSunLighting = useCallback(() => {
     const next = !useGlobeStore.getState().sunLighting;
@@ -159,6 +177,9 @@ export function GlobeExplorer() {
         setSunOpen(false);
         setCreditsOpen(false);
         setSelectedEntityInfo(null);
+        if (useGlobeStore.getState().selectedLocation) {
+          handleResetCamera();
+        }
         return;
       }
 
@@ -411,27 +432,29 @@ export function GlobeExplorer() {
       )}
 
       {selectedLocation && (
-        <LocalMapPanel
-          location={selectedLocation}
-          onClose={handleResetCamera}
-          onOpenIn3D={(lat, lon) =>
-            globeRef.current?.flyTo({
-              latitude: lat,
-              longitude: lon,
-              altitudeMeters: 12_000,
-              pitchDegrees: -45,
-              durationSeconds: 1.6,
-            })
-          }
-          onSavePlace={(name, latitude, longitude) =>
-            addSavedPlace({
-              id: `${latitude.toFixed(4)},${longitude.toFixed(4)}`,
-              name,
-              latitude,
-              longitude,
-            })
-          }
-        />
+        <Suspense fallback={null}>
+          <LocalMapPanel
+            location={selectedLocation}
+            onClose={handleResetCamera}
+            onOpenIn3D={(lat, lon) =>
+              globeRef.current?.flyTo({
+                latitude: lat,
+                longitude: lon,
+                altitudeMeters: 3_500,
+                pitchDegrees: -32,
+                durationSeconds: 1.6,
+              })
+            }
+            onSavePlace={(name, latitude, longitude) =>
+              addSavedPlace({
+                id: `${latitude.toFixed(4)},${longitude.toFixed(4)}`,
+                name,
+                latitude,
+                longitude,
+              })
+            }
+          />
+        </Suspense>
       )}
 
       <aside

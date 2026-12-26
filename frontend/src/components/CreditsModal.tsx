@@ -14,7 +14,7 @@ interface CreditsModalProps {
 const STATIC_SOURCES = [
   { name: 'NASA (Blue Marble, Black Marble, GIBS, LRO)', role: 'Global surface & night city lights imagery' },
   { name: 'NOAA GFS (NOMADS / AWS Open Data)', role: 'Global total cloud cover pipeline' },
-  { name: 'OpenStreetMap contributors & Nominatim', role: '2D local map tiles & geocoding' },
+  { name: 'OpenFreeMap, OpenStreetMap contributors & Nominatim', role: '2D vector & raster map tiles & reverse geocoding' },
   { name: 'USGS Earthquake Hazards Program', role: 'Live M2.5+ seismic event feed' },
   { name: 'CelesTrak & satellite.js', role: 'Orbital GP TLE elements & SGP4 propagation' },
   { name: 'NASA EONET & OpenSky Network', role: 'Active wildfires & live flight telemetry' },
