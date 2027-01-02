@@ -10,6 +10,7 @@ interface ShortcutsModalProps {
 
 const SHORTCUTS = [
   { keys: 'Ctrl / Cmd + K', desc: 'Open command palette' },
+  { keys: 'Ctrl / Cmd + J', desc: 'Toggle AI Assistant' },
   { keys: 'T', desc: 'Toggle Time Machine' },
   { keys: 'L', desc: 'Toggle Layers drawer' },
   { keys: 'S', desc: 'Toggle Sun time panel' },

@@ -9,4 +9,7 @@ import java.util.UUID;
 public interface TourRepository extends JpaRepository<Tour, UUID> {
     List<Tour> findAllByUserIdOrderByCreatedAtDesc(UUID userId);
     Optional<Tour> findByIdAndUserId(UUID id, UUID userId);
+    Optional<Tour> findBySlugAndIsPublicTrue(String slug);
+    long countByUserId(UUID userId);
+    void deleteAllByUserId(UUID userId);
 }

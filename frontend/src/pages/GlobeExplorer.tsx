@@ -1,8 +1,9 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Sun, Moon, Keyboard, History } from 'lucide-react';
-import { CesiumGlobe } from '../components/CesiumGlobe';
+import { Bookmark, Layers, Route as RouteIcon, Sun, Moon, Keyboard, History } from 'lucide-react';
 import { LoadingScreen } from '../components/LoadingScreen';
+
+const CesiumGlobe = lazy(() => import('../components/CesiumGlobe'));
 import { ErrorOverlay } from '../components/ErrorOverlay';
 import { GeocoderSearch } from '../components/GeocoderSearch';
 import { CameraControls } from '../components/CameraControls';
@@ -15,6 +16,14 @@ import { ShortcutsModal } from '../components/ShortcutsModal';
 import { CreditsModal } from '../components/CreditsModal';
 import { EntityInfoCard } from '../components/EntityInfoCard';
 import { AiAssistantBar } from '../components/AiAssistantBar';
+import { TourOverlay } from '../components/TourOverlay';
+import { AccountMenu } from '../components/auth/AccountMenu';
+import { AuthModal } from '../components/auth/AuthModal';
+import { SavedDrawer } from '../components/SavedDrawer';
+import { ToursDrawer } from '../components/ToursDrawer';
+import { PrivacyConsentBanner } from '../components/PrivacyConsentBanner';
+import { foldersApi, savedPlacesApi, toursApi } from '../api/userContentClient';
+import { useAuthStore } from '../store/useAuthStore';
 import { TimeMachinePanel } from '../components/TimeMachinePanel';
 import { CompareDivider } from '../components/CompareDivider';
 import { Panel } from '../components/ui/Panel';
@@ -30,6 +39,8 @@ export function GlobeExplorer() {
   const globeRef = useRef<GlobeApi | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
+  const [toursOpen, setToursOpen] = useState(false);
   const [sunOpen, setSunOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -51,6 +62,71 @@ export function GlobeExplorer() {
   const compareSplit = useGlobeStore((s) => s.compareSplitPosition);
   const imageryOpacity = useGlobeStore((s) => s.imageryOpacity);
   const activeStoryId = useGlobeStore((s) => s.activeStoryId);
+
+  const user = useAuthStore((s) => s.user);
+  const setSavedPlaces = useGlobeStore((s) => s.setSavedPlaces);
+  const setFolders = useGlobeStore((s) => s.setFolders);
+  const setSavedPlacesStatus = useGlobeStore((s) => s.setSavedPlacesStatus);
+  const savedPlacesCount = useGlobeStore((s) => s.savedPlaces.length);
+  const upsertSavedPlace = useGlobeStore((s) => s.upsertSavedPlace);
+
+  const loadAccountPlacesAndFolders = useCallback(async () => {
+    if (!useAuthStore.getState().user) {
+      setSavedPlaces([]);
+      setFolders([]);
+      setSavedPlacesStatus(false, null);
+      return;
+    }
+    setSavedPlacesStatus(true, null);
+    try {
+      const [folderList, pagedPlaces] = await Promise.all([
+        foldersApi.list(),
+        savedPlacesApi.list({ page: 0, size: 100 }),
+      ]);
+      setFolders(folderList);
+      setSavedPlaces(pagedPlaces.content);
+      setSavedPlacesStatus(false, null);
+    } catch (err) {
+      setSavedPlacesStatus(
+        false,
+        err instanceof Error ? err.message : 'Unable to sync saved places.'
+      );
+    }
+  }, [setFolders, setSavedPlaces, setSavedPlacesStatus]);
+
+  useEffect(() => {
+    if (!user) {
+      setSavedPlaces([]);
+      setFolders([]);
+      return;
+    }
+    let active = true;
+    const syncAndCommitPending = async () => {
+      await loadAccountPlacesAndFolders();
+      const pending = useAuthStore.getState().pendingGuestPlace;
+      if (pending && active) {
+        useAuthStore.getState().setPendingGuestPlace(null);
+        try {
+          const created = await savedPlacesApi.create({
+            name: pending.name,
+            note: pending.note,
+            latitude: pending.latitude,
+            longitude: pending.longitude,
+            folderId: pending.folderId ?? null,
+            color: pending.color ?? '#22C5E8',
+          });
+          if (active) upsertSavedPlace(created);
+        } catch {
+          // Restore draft if save failed right after login
+          useAuthStore.getState().setPendingGuestPlace(pending);
+        }
+      }
+    };
+    void syncAndCommitPending();
+    return () => {
+      active = false;
+    };
+  }, [loadAccountPlacesAndFolders, setFolders, setSavedPlaces, upsertSavedPlace, user]);
 
   const setSunLighting = useGlobeStore((s) => s.setSunLighting);
   const setQuality = useGlobeStore((s) => s.setQuality);
@@ -98,7 +174,32 @@ export function GlobeExplorer() {
     const lon = Number.parseFloat(params.get('lon') ?? '');
     const alt = Number.parseFloat(params.get('alt') ?? '');
     const isTm = params.get('tm') === '1';
+    const tourSlug = params.get('tourSlug');
     const isPin = params.get('pin') === '1' || (!isTm && Number.isFinite(lat) && Number.isFinite(lon));
+
+    if (tourSlug && !useGlobeStore.getState().tourActive) {
+      void toursApi
+        .getPublicBySlug(tourSlug)
+        .then((t) => {
+          if (t.stops.length > 0) {
+            useGlobeStore.getState().startTour(
+              t.title,
+              t.stops.map((s) => ({
+                title: s.name,
+                latitude: s.latitude,
+                longitude: s.longitude,
+                altitudeMeters: s.cameraHeight,
+                headingDegrees: s.cameraHeading,
+                pitchDegrees: s.cameraPitch,
+                narration: s.narration,
+              }))
+            );
+          }
+        })
+        .catch(() => {
+          // ignore invalid shared slug on load
+        });
+    }
 
     if (isTm) {
       const tmode = params.get('tmode') === 'compare' ? 'compare' : 'single';
@@ -248,10 +349,54 @@ export function GlobeExplorer() {
     globeRef.current?.mountCredits(target);
   }, []);
 
+  useEffect(() => {
+    const onAssistantKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') {
+        event.preventDefault();
+        const store = useGlobeStore.getState();
+        store.setAssistantOpen(!store.assistantOpen);
+      } else if (event.key === 'Escape' && useGlobeStore.getState().assistantOpen) {
+        useGlobeStore.getState().setAssistantOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onAssistantKeyDown);
+    return () => window.removeEventListener('keydown', onAssistantKeyDown);
+  }, []);
+
   const toggleLayersDrawer = useCallback(() => {
     setLayersOpen((o) => {
       const next = !o;
       if (next) {
+        setSavedOpen(false);
+        setToursOpen(false);
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        setSunOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleSavedDrawer = useCallback(() => {
+    setSavedOpen((o) => {
+      const next = !o;
+      if (next) {
+        setLayersOpen(false);
+        setToursOpen(false);
+        setPaletteOpen(false);
+        setShortcutsOpen(false);
+        setSunOpen(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleToursDrawer = useCallback(() => {
+    setToursOpen((o) => {
+      const next = !o;
+      if (next) {
+        setLayersOpen(false);
+        setSavedOpen(false);
         setPaletteOpen(false);
         setShortcutsOpen(false);
         setSunOpen(false);
@@ -301,6 +446,8 @@ export function GlobeExplorer() {
       if (e.key === 'Escape') {
         setPaletteOpen(false);
         setLayersOpen(false);
+        setSavedOpen(false);
+        setToursOpen(false);
         setShortcutsOpen(false);
         setSunOpen(false);
         setCreditsOpen(false);
@@ -448,7 +595,9 @@ export function GlobeExplorer() {
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-black">
-      <CesiumGlobe ref={globeRef} retryKey={retryKey} />
+      <Suspense fallback={null}>
+        <CesiumGlobe ref={globeRef} retryKey={retryKey} />
+      </Suspense>
       <CompareDivider />
 
       <LoadingScreen visible={!isReady && !error} />
@@ -527,6 +676,39 @@ export function GlobeExplorer() {
 
           <button
             type="button"
+            onClick={toggleSavedDrawer}
+            title="Saved places & folders"
+            aria-label="Toggle saved places drawer"
+            aria-expanded={savedOpen}
+            className={`glass-panel flex h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-slate-200 transition hover:border-geoxis-cyan/60 hover:text-geoxis-cyan ${
+              savedOpen ? 'border-geoxis-cyan/60 text-geoxis-cyan' : ''
+            }`}
+          >
+            <Bookmark className="h-4 w-4 text-geoxis-cyan" />
+            <span className="hidden sm:inline">Saved</span>
+            {savedPlacesCount > 0 && (
+              <span className="rounded-full bg-geoxis-cyan/20 px-1.5 py-0.5 text-[10px] text-geoxis-cyan">
+                {savedPlacesCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleToursDrawer}
+            title="Guided tour builder & shared tours"
+            aria-label="Toggle tours builder drawer"
+            aria-expanded={toursOpen}
+            className={`glass-panel flex h-11 items-center gap-2 rounded-xl px-3.5 text-xs font-medium text-slate-200 transition hover:border-geoxis-cyan/60 hover:text-geoxis-cyan ${
+              toursOpen ? 'border-geoxis-cyan/60 text-geoxis-cyan' : ''
+            }`}
+          >
+            <RouteIcon className="h-4 w-4 text-geoxis-cyan" />
+            <span className="hidden sm:inline">Tours</span>
+          </button>
+
+          <button
+            type="button"
             onClick={toggleLayersDrawer}
             title="Layers & Quality (L)"
             aria-label="Toggle layers and quality drawer"
@@ -538,6 +720,8 @@ export function GlobeExplorer() {
             <Layers className="h-4 w-4 text-geoxis-cyan" />
             <span className="hidden sm:inline">Layers</span>
           </button>
+
+          <AccountMenu />
 
           {sunOpen && (
             <Panel
@@ -585,6 +769,27 @@ export function GlobeExplorer() {
         onSelectPreset={handlePreset}
       />
 
+      <SavedDrawer
+        open={savedOpen}
+        onClose={() => setSavedOpen(false)}
+        onReload={loadAccountPlacesAndFolders}
+        onFlyToPlace={(p) => {
+          setSelectedLocation({ latitude: p.latitude, longitude: p.longitude });
+          globeRef.current?.flyTo({
+            latitude: p.latitude,
+            longitude: p.longitude,
+            altitudeMeters: 45_000,
+            durationSeconds: 1.5,
+          });
+        }}
+      />
+
+      <ToursDrawer
+        open={toursOpen}
+        onClose={() => setToursOpen(false)}
+        globeRef={globeRef}
+      />
+
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -610,6 +815,8 @@ export function GlobeExplorer() {
         onClose={() => setCreditsOpen(false)}
         onMountCredits={handleMountCredits}
       />
+
+      <AuthModal />
 
       {selectedEntityInfo && (
         <EntityInfoCard
@@ -646,7 +853,7 @@ export function GlobeExplorer() {
 
       <aside
         className={`fixed bottom-10 z-20 transition-all duration-200 ${
-          layersOpen ? 'right-4 sm:right-[21rem]' : 'right-4'
+          layersOpen || savedOpen || toursOpen ? 'right-4 sm:right-[24.5rem]' : 'right-4'
         }`}
       >
         <CameraControls
@@ -666,9 +873,11 @@ export function GlobeExplorer() {
         />
       </aside>
 
+      <PrivacyConsentBanner />
+
       <footer
         className={`pointer-events-none fixed bottom-3 left-3 z-20 flex flex-col gap-2 transition-all duration-200 ${
-          layersOpen ? 'right-16 sm:right-[21.5rem]' : 'right-16'
+          layersOpen || savedOpen || toursOpen ? 'right-16 sm:right-[25rem]' : 'right-16'
         } ${selectedLocation ? 'sm:left-[24.25rem]' : ''}`}
       >
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -691,6 +900,7 @@ export function GlobeExplorer() {
             />
           </div>
         </div>
+        <TourOverlay globeRef={globeRef} />
         {timeMachineOpen && (
           <TimeMachinePanel
             onRetry={() => globeRef.current?.retryTimeMachine()}

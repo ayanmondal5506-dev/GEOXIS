@@ -28,12 +28,12 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 | Service | Port | URL / Endpoint | Purpose |
 | :--- | :--- | :--- | :--- |
 | Frontend (Nginx / Vite) | `5173` | `http://localhost:5173` | Web UI + reverse proxy for `/api/` |
-| Backend (Spring Boot 3) | `8080` | `http://localhost:8080/api/v1/*` | Proxy, Redis cache, rate limit, cloud job |
-| OpenAPI / Swagger UI | `8080` | `http://localhost:8080/swagger-ui.html` | Interactive API documentation |
-| Actuator Health & Metrics | `8080` | `http://localhost:8080/actuator/health` | Health + `metrics` + `prometheus` |
+| Backend (Spring Boot 3) | `8080` | `http://localhost:8080/api/v1/*` | Auth, PostGIS CRUD, proxy, Redis cache, rate limit |
+| PostgreSQL 16 + PostGIS | `5432` | `jdbc:postgresql://localhost:5432/geoxis` | Persistent spatial database (Flyway migrations) |
 | Redis Cache | `6379` | `redis://localhost:6379` | Cache-only (`allkeys-lru`, password protected) |
+| MailHog (Dev SMTP & UI) | `8025` / `1025` | `http://localhost:8025` | Captures verification & password reset emails locally |
 
-PostgreSQL + PostGIS is prepared as a commented-out service in `docker-compose.yml` for Phase 4 persistence (not required in this minimal proxy/cache backend; Spring Data JPA uses H2 fallback automatically).
+Flyway runs `backend/src/main/resources/db/migration/V1__phase4_postgis_schema.sql` automatically at backend startup (`SPRING_JPA_DDL_AUTO=validate` in production).
 
 ---
 
@@ -80,8 +80,18 @@ All secrets stay on the backend (`CESIUM_ION_TOKEN` is delivered on demand via `
 
 | Variable | Side | Default / Example | Purpose |
 | :--- | :--- | :--- | :--- |
+| `POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD` | Database/Backend | `geoxis` | PostgreSQL 16 + PostGIS credentials |
+| `SPRING_DATASOURCE_URL` | Backend | `jdbc:postgresql://postgres:5432/geoxis` | PostGIS JDBC connection URL |
+| `MAIL_HOST` / `MAIL_PORT` / `MAIL_FROM` | Backend | `mailhog` / `1025` | SMTP server (MailHog UI at `http://localhost:8025` in dev) |
+| `COOKIE_SECURE` | Backend | `false` (`true` on HTTPS) | `Secure` attribute for `httpOnly` refresh cookies |
+| `GEOXIS_OAUTH_GOOGLE_ENABLED` | Backend | `false` | Optional Google OAuth2/OIDC sign-in feature flag |
 | `CESIUM_ION_TOKEN` | Backend | *(empty)* | Cesium World Terrain + Aerial + Black Marble (falls back to Esri + NASA GIBS) |
-| `CLAUDE_API_KEY` | Backend | *(empty)* | Reserved for Phase 4 AI endpoint |
+| `CLAUDE_API_KEY` | Backend | *(empty)* | Anthropic Claude API key for the SSE AI Assistant |
+| `ASSISTANT_MODEL` | Backend | `claude-sonnet-5-6` | Anthropic Claude model identifier |
+| `ASSISTANT_ENABLED` | Backend | `true` | Kill switch for `/api/v1/assistant/chat` |
+| `ASSISTANT_LOCAL_FALLBACK` | Backend | `true` | Deterministic offline tool simulator when `CLAUDE_API_KEY` is blank |
+| `ASSISTANT_RATE_LIMIT_PER_MIN` | Backend | `15` | Assistant requests/minute per IP |
+| `ASSISTANT_DAILY_TOKEN_BUDGET` | Backend | `60000` | Daily token cap per IP for the Assistant |
 | `OPENWEATHERMAP_API_KEY` | Backend | *(empty)* | Optional fallback cloud tile key |
 | `JWT_SECRET` | Backend | dev fallback | 256-bit+ HMAC secret |
 | `GEOXIS_ADMIN_KEY` | Backend | `dev-admin-key` | Required `X-Admin-Key` header for `DELETE /api/v1/admin/cache` |
@@ -103,7 +113,27 @@ All secrets stay on the backend (`CESIUM_ION_TOKEN` is delivered on demand via `
 
 ### Free vs Paid Data Services
 - **Free / Open Data**: Esri World Imagery, NASA EOSDIS GIBS / Black Marble, NASA EONET, NOAA GFS, USGS Earthquakes, OpenStreetMap + Nominatim, Open-Meteo, CelesTrak, OpenSky Network.
-- **Freemium / Paid Tiers**: Cesium ion (Community free tier), Anthropic Claude API (Phase 4), OpenWeatherMap.
+- **Freemium / Paid Tiers**: Cesium ion (Community free tier), Anthropic Claude API (AI Assistant), OpenWeatherMap.
+
+---
+
+## Database Backups & Restore (`pg_dump` / `pg_restore`)
+
+Daily custom-format (`-Fc`) backups are provided in `scripts/backup-db.sh` (Linux/macOS cron) and `scripts/backup-db.ps1` (Windows PowerShell).
+
+### Create a backup manually
+```powershell
+.\scripts\backup-db.ps1
+```
+```bash
+# Example daily Linux cron (02:15 UTC):
+15 2 * * * /path/to/GEOXIS/scripts/backup-db.sh >> /var/log/geoxis-backup.log 2>&1
+```
+
+### Restore a backup into Docker PostGIS
+```bash
+docker compose exec -T postgres pg_restore -U geoxis -d geoxis --clean --if-exists < backups/postgres/geoxis_YYYYMMDDTHHMMSSZ.dump
+```
 
 ---
 

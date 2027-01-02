@@ -126,3 +126,42 @@ export interface GeocodeResult {
   longitude: number;
   type: string;
 }
+
+export interface TourStop {
+  title: string;
+  latitude: number;
+  longitude: number;
+  altitudeMeters?: number;
+  headingDegrees?: number;
+  pitchDegrees?: number;
+  narration: string;
+  holdSeconds?: number;
+}
+
+export type AssistantToolName =
+  | 'fly_to'
+  | 'search_place'
+  | 'set_layer'
+  | 'set_imagery_date'
+  | 'set_compare'
+  | 'set_sun_time'
+  | 'open_place_panel'
+  | 'get_weather'
+  | 'get_earthquakes'
+  | 'start_tour'
+  | 'stop_tour'
+  | 'save_place';
+
+export interface AssistantToolCall {
+  id: string;
+  name: AssistantToolName | string;
+  input: Record<string, unknown>;
+  execution?: 'server' | 'client';
+}
+
+export interface AssistantActionChip {
+  id: string;
+  toolName: string;
+  label: string;
+  status: 'running' | 'done' | 'error' | 'pending_confirmation';
+}

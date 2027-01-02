@@ -1,23 +1,35 @@
 # Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.
 services:
-  # Phase 4 PostGIS service (left commented out in the minimal caching proxy setup):
-  # postgres:
-  #   image: postgis/postgis:16-3.4
-  #   environment:
-  #     POSTGRES_DB: ${POSTGRES_DB:-geoxis}
-  #     POSTGRES_USER: ${POSTGRES_USER:-geoxis}
-  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geoxis_dev_password}
-  #   ports:
-  #     - "5432:5432"
-  #   volumes:
-  #     - pgdata:/var/lib/postgresql/data
-  #   networks:
-  #     - geoxis-net
-  #   healthcheck:
-  #     test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-geoxis}"]
-  #     interval: 5s
-  #     timeout: 5s
-  #     retries: 10
+  postgres:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-geoxis}
+      POSTGRES_USER: ${POSTGRES_USER:-geoxis}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-geoxis_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - geoxis-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-geoxis} -d ${POSTGRES_DB:-geoxis}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailhog:
+    image: mailhog/mailhog:v1.0.1
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+    networks:
+      - geoxis-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8025/api/v2/messages"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:7-alpine
@@ -49,12 +61,29 @@ services:
       - "8080:8080"
     environment:
       PORT: "8080"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-geoxis}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-geoxis}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-geoxis_dev_password}
+      SPRING_JPA_DDL_AUTO: validate
+      SPRING_FLYWAY_ENABLED: "true"
       SPRING_REDIS_HOST: redis
       SPRING_REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD:-geoxis-dev-redis-pass}
       GEOXIS_CACHE_TYPE: ${GEOXIS_CACHE_TYPE:-redis}
+      MAIL_HOST: ${MAIL_HOST:-mailhog}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-noreply@geoxis.local}
+      GEOXIS_APP_BASE_URL: ${GEOXIS_APP_BASE_URL:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      GEOXIS_OAUTH_GOOGLE_ENABLED: ${GEOXIS_OAUTH_GOOGLE_ENABLED:-false}
       CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
       CLAUDE_API_KEY: ${CLAUDE_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-claude-sonnet-5-6}
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-true}
+      ASSISTANT_LOCAL_FALLBACK: ${ASSISTANT_LOCAL_FALLBACK:-true}
+      ASSISTANT_DAILY_TOKEN_BUDGET: ${ASSISTANT_DAILY_TOKEN_BUDGET:-60000}
       OPENWEATHERMAP_API_KEY: ${OPENWEATHERMAP_API_KEY:-}
       GEOXIS_ADMIN_KEY: ${GEOXIS_ADMIN_KEY:-change-me-admin-key}
       NOMINATIM_USER_AGENT: ${NOMINATIM_USER_AGENT:-GEOXIS-Explorer/1.0 (https://geoxis.app)}
@@ -71,7 +100,11 @@ services:
     networks:
       - geoxis-net
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
+        condition: service_healthy
+      mailhog:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
@@ -105,5 +138,6 @@ services:
 networks:
   geoxis-net:
     driver: bridge
-# volumes:
-#   pgdata:
+
+volumes:
+  pgdata:

@@ -18,7 +18,11 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { geoxisApi } from '../api/geoxisClient';
-import type { SelectedLocation } from '../store/useGlobeStore';
+import { savedPlacesApi } from '../api/userContentClient';
+import { useAuthStore } from '../store/useAuthStore';
+import { useGlobeStore, type SelectedLocation } from '../store/useGlobeStore';
+
+const PLACE_COLORS = ['#22C5E8', '#34D399', '#F59E0B', '#F472B6', '#A78BFA'];
 
 if (typeof maplibregl.setWorkerUrl === 'function') {
   maplibregl.setWorkerUrl('/maplibreStatic/maplibre-gl-worker.mjs');
@@ -28,7 +32,7 @@ interface LocalMapPanelProps {
   location: SelectedLocation;
   onClose: () => void;
   onOpenIn3D: (lat: number, lon: number) => void;
-  onSavePlace: (name: string, lat: number, lon: number) => void;
+  onSavePlace?: (name: string, lat: number, lon: number) => void;
 }
 
 interface HourlyForecastItem {
@@ -86,8 +90,13 @@ export function LocalMapPanel({
   location,
   onClose,
   onOpenIn3D,
-  onSavePlace,
 }: LocalMapPanelProps) {
+  const user = useAuthStore((s) => s.user);
+  const openAuthModal = useAuthStore((s) => s.openAuthModal);
+  const setPendingGuestPlace = useAuthStore((s) => s.setPendingGuestPlace);
+  const folders = useGlobeStore((s) => s.folders);
+  const upsertSavedPlace = useGlobeStore((s) => s.upsertSavedPlace);
+
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
 
@@ -102,6 +111,13 @@ export function LocalMapPanel({
 
   const [copiedCoords, setCopiedCoords] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [saveExpanded, setSaveExpanded] = useState(false);
+  const [saveName, setSaveName] = useState('');
+  const [saveNote, setSaveNote] = useState('');
+  const [saveFolderId, setSaveFolderId] = useState('');
+  const [saveColor, setSaveColor] = useState('#22C5E8');
+  const [savingPlace, setSavingPlace] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [sheetExpanded, setSheetExpanded] = useState(false);
 
@@ -210,9 +226,22 @@ export function LocalMapPanel({
 
   useEffect(() => {
     setSaved(false);
+    setSaveExpanded(false);
+    setSaveNote('');
+    setSaveError(null);
     void loadGeocode();
     void loadWeather();
   }, [loadGeocode, loadWeather]);
+
+  useEffect(() => {
+    if (placeTitle && !saveName) {
+      setSaveName(placeTitle.split(' (cached')[0] ?? placeTitle);
+    }
+  }, [placeTitle, saveName]);
+
+  useEffect(() => {
+    setSaveName('');
+  }, [location.latitude, location.longitude]);
 
   const handleCopyCoords = () => {
     void navigator.clipboard.writeText(
@@ -231,9 +260,61 @@ export function LocalMapPanel({
     setTimeout(() => setCopiedShare(false), 2000);
   };
 
-  const handleSave = () => {
-    onSavePlace(placeTitle || 'Pinned Location', location.latitude, location.longitude);
-    setSaved(true);
+  const handleOpenSaveForm = () => {
+    const fallbackName = placeTitle || `${location.latitude.toFixed(3)}, ${location.longitude.toFixed(3)}`;
+    if (!user) {
+      setPendingGuestPlace({
+        name: saveName.trim() || fallbackName,
+        note: saveNote.trim() || undefined,
+        folderId: null,
+        color: saveColor,
+        latitude: location.latitude,
+        longitude: location.longitude,
+      });
+      openAuthModal(
+        'login',
+        `Sign in or register to save "${fallbackName.split(',')[0]}" permanently to your account.`
+      );
+      return;
+    }
+    setSaveName((prev) => prev || fallbackName);
+    setSaveExpanded((v) => !v);
+    setSaveError(null);
+  };
+
+  const submitSavePlace = async () => {
+    const cleanName = (saveName || placeTitle || 'Pinned Location').trim();
+    if (!user) {
+      setPendingGuestPlace({
+        name: cleanName,
+        note: saveNote.trim() || undefined,
+        folderId: saveFolderId || null,
+        color: saveColor,
+        latitude: location.latitude,
+        longitude: location.longitude,
+      });
+      openAuthModal('login', `Sign in to save "${cleanName}".`);
+      return;
+    }
+    setSavingPlace(true);
+    setSaveError(null);
+    try {
+      const created = await savedPlacesApi.create({
+        name: cleanName,
+        note: saveNote.trim() || undefined,
+        latitude: location.latitude,
+        longitude: location.longitude,
+        folderId: saveFolderId || null,
+        color: saveColor,
+      });
+      upsertSavedPlace(created);
+      setSaved(true);
+      setSaveExpanded(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Unable to save place. Retry when online.');
+    } finally {
+      setSavingPlace(false);
+    }
   };
 
   return (
@@ -389,11 +470,95 @@ export function LocalMapPanel({
         )
       )}
 
+      {saveExpanded && user && (
+        <div className="mt-3 space-y-2 rounded-xl border border-geoxis-cyan/25 bg-slate-900/80 p-3 text-xs">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-geoxis-cyan">
+            Save to your account
+          </div>
+          {saveError && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200">
+              <span>{saveError}</span>
+              <button
+                type="button"
+                onClick={() => void submitSavePlace()}
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-geoxis-cyan/20 px-2 py-0.5 text-geoxis-cyan"
+              >
+                <RotateCcw className="h-3 w-3" /> Retry
+              </button>
+            </div>
+          )}
+          <input
+            type="text"
+            maxLength={255}
+            value={saveName}
+            onChange={(e) => setSaveName(e.target.value)}
+            placeholder="Place name"
+            aria-label="Place name"
+            className="h-8 w-full rounded-lg border border-geoxis-cyan/20 bg-black/50 px-2.5 text-xs text-white focus:border-geoxis-cyan focus:outline-none"
+          />
+          <textarea
+            rows={2}
+            maxLength={2000}
+            value={saveNote}
+            onChange={(e) => setSaveNote(e.target.value)}
+            placeholder="Note (optional)"
+            aria-label="Place note"
+            className="w-full rounded-lg border border-geoxis-cyan/20 bg-black/50 p-2 text-xs text-white focus:border-geoxis-cyan focus:outline-none"
+          />
+          <div className="flex items-center gap-2">
+            <select
+              value={saveFolderId}
+              onChange={(e) => setSaveFolderId(e.target.value)}
+              aria-label="Folder"
+              className="h-8 flex-1 rounded-lg border border-geoxis-cyan/20 bg-black/50 px-2 text-xs text-white"
+            >
+              <option value="">No folder</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+            <div className="flex items-center gap-1">
+              {PLACE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setSaveColor(c)}
+                  aria-label={`Pin color ${c}`}
+                  className={`h-4 w-4 rounded-full border ${
+                    saveColor === c ? 'scale-110 border-white' : 'border-transparent'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setSaveExpanded(false)}
+              className="rounded-lg px-2.5 py-1 text-[11px] text-slate-400 hover:text-white"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingPlace}
+              onClick={() => void submitSavePlace()}
+              className="rounded-lg bg-geoxis-cyan px-3 py-1 text-[11px] font-semibold text-[#0D1520] hover:bg-sky-300 disabled:opacity-50"
+            >
+              {savingPlace ? 'Saving…' : 'Confirm save'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Actions */}
       <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
         <button
           type="button"
-          onClick={handleSave}
+          onClick={handleOpenSaveForm}
           aria-label="Save place"
           className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl bg-slate-900/80 py-2 text-slate-200 transition hover:bg-geoxis-cyan/20 hover:text-geoxis-cyan"
         >

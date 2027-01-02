@@ -2,21 +2,20 @@
 package com.geoxis.domain;
 
 import jakarta.persistence.*;
-import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "collab_sessions")
-public class CollabSession {
+public class CollabSession extends AuditedEntity {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    @Column(nullable = false, unique = true, length = 32)
+    @Column(name = "share_code", nullable = false, unique = true, length = 32)
     private String shareCode;
 
-    @Column(nullable = false)
+    @Column(name = "owner_id", nullable = false)
     private UUID ownerId;
 
     @Column(nullable = false, length = 180)
@@ -24,9 +23,6 @@ public class CollabSession {
 
     @Column(nullable = false)
     private boolean active = true;
-
-    @Column(nullable = false)
-    private Instant createdAt = Instant.now();
 
     public UUID getId() { return id; }
     public String getShareCode() { return shareCode; }
@@ -37,5 +33,4 @@ public class CollabSession {
     public void setTitle(String title) { this.title = title; }
     public boolean isActive() { return active; }
     public void setActive(boolean active) { this.active = active; }
-    public Instant getCreatedAt() { return createdAt; }
 }

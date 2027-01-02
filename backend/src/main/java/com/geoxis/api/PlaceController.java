@@ -43,9 +43,8 @@ public class PlaceController {
         SavedPlace place = new SavedPlace();
         place.setUserId(UUID.fromString(auth.getName()));
         place.setName(req.name().trim());
-        place.setLatitude(req.latitude());
-        place.setLongitude(req.longitude());
-        place.setNotes(req.notes());
+        place.setCoordinates(req.latitude(), req.longitude());
+        place.setNote(req.notes());
         return repo.save(place);
     }
 

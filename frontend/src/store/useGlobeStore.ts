@@ -14,6 +14,7 @@ import type {
   TimeMachineProductMode,
   TimeMachineSpeed,
   TimeMachineStep,
+  TourStop,
 } from '../types/globe';
 
 export interface SelectedLocation {
@@ -21,11 +22,24 @@ export interface SelectedLocation {
   longitude: number;
 }
 
-export interface SavedPlace {
+export interface PlaceFolder {
   id: string;
   name: string;
+  color: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SavedPlace {
+  id: string;
+  folderId?: string | null;
+  name: string;
+  note?: string | null;
   latitude: number;
   longitude: number;
+  color?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 const DEFAULT_LAYER_STATUS: LiveLayerStatus = {
@@ -68,6 +82,10 @@ interface GlobeUIState {
   selectedLocation: SelectedLocation | null;
   previousCamera: CameraState | null;
   savedPlaces: SavedPlace[];
+  folders: PlaceFolder[];
+  savedPlacesLoading: boolean;
+  savedPlacesError: string | null;
+  showSavedPins: boolean;
   timeMachineOpen: boolean;
   timeMachineEnabled: boolean;
   timeMachineMode: TimeMachineMode;
@@ -87,6 +105,19 @@ interface GlobeUIState {
   timeMachineOffline: boolean;
   timeMachinePrimaryMeta: GibsResolvedLayer | null;
   timeMachineCompareMeta: GibsResolvedLayer | null;
+  assistantOpen: boolean;
+  tourActive: boolean;
+  tourTitle: string | null;
+  tourStops: TourStop[];
+  tourIndex: number;
+  tourPaused: boolean;
+  tourMuted: boolean;
+  setAssistantOpen: (open: boolean) => void;
+  startTour: (title: string | null, stops: TourStop[]) => void;
+  stopTour: () => void;
+  setTourPaused: (paused: boolean) => void;
+  setTourIndex: (index: number) => void;
+  setTourMuted: (muted: boolean) => void;
   setReady: (ready: boolean) => void;
   setHasIonToken: (hasIonToken: boolean) => void;
   setError: (error: string | null) => void;
@@ -115,6 +146,12 @@ interface GlobeUIState {
   setSelectedLocation: (loc: SelectedLocation | null) => void;
   setPreviousCamera: (cam: CameraState | null) => void;
   addSavedPlace: (place: SavedPlace) => void;
+  upsertSavedPlace: (place: SavedPlace) => void;
+  removeSavedPlace: (id: string) => void;
+  setSavedPlaces: (places: SavedPlace[]) => void;
+  setFolders: (folders: PlaceFolder[]) => void;
+  setSavedPlacesStatus: (loading: boolean, error?: string | null) => void;
+  setShowSavedPins: (show: boolean) => void;
   setTimeMachineOpen: (open: boolean) => void;
   setTimeMachineEnabled: (enabled: boolean) => void;
   setTimeMachineMode: (mode: TimeMachineMode) => void;
@@ -182,6 +219,10 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   selectedLocation: null,
   previousCamera: null,
   savedPlaces: [],
+  folders: [],
+  savedPlacesLoading: false,
+  savedPlacesError: null,
+  showSavedPins: true,
   timeMachineOpen: false,
   timeMachineEnabled: false,
   timeMachineMode: 'single',
@@ -201,6 +242,13 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
   timeMachineOffline: typeof navigator !== 'undefined' ? !navigator.onLine : false,
   timeMachinePrimaryMeta: null,
   timeMachineCompareMeta: null,
+  assistantOpen: false,
+  tourActive: false,
+  tourTitle: null,
+  tourStops: [],
+  tourIndex: 0,
+  tourPaused: false,
+  tourMuted: false,
   setReady: (isReady) => set({ isReady }),
   setHasIonToken: (hasIonToken) => set({ hasIonToken }),
   setError: (error) => set({ error }),
@@ -244,8 +292,23 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
     set((s) => ({
       savedPlaces: s.savedPlaces.some((p) => p.id === place.id)
         ? s.savedPlaces
-        : [...s.savedPlaces, place],
+        : [place, ...s.savedPlaces],
     })),
+  upsertSavedPlace: (place) =>
+    set((s) => ({
+      savedPlaces: s.savedPlaces.some((p) => p.id === place.id)
+        ? s.savedPlaces.map((p) => (p.id === place.id ? place : p))
+        : [place, ...s.savedPlaces],
+    })),
+  removeSavedPlace: (id) =>
+    set((s) => ({
+      savedPlaces: s.savedPlaces.filter((p) => p.id !== id),
+    })),
+  setSavedPlaces: (savedPlaces) => set({ savedPlaces }),
+  setFolders: (folders) => set({ folders }),
+  setSavedPlacesStatus: (savedPlacesLoading, error = null) =>
+    set({ savedPlacesLoading, savedPlacesError: error }),
+  setShowSavedPins: (showSavedPins) => set({ showSavedPins }),
   setTimeMachineOpen: (timeMachineOpen) => set({ timeMachineOpen }),
   setTimeMachineEnabled: (timeMachineEnabled) =>
     set((s) => ({
@@ -281,4 +344,27 @@ export const useGlobeStore = create<GlobeUIState>((set) => ({
       timeMachineCompareMeta:
         patch.compareMeta !== undefined ? patch.compareMeta : s.timeMachineCompareMeta,
     })),
+  setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
+  startTour: (tourTitle, tourStops) =>
+    set({
+      tourActive: tourStops.length > 0,
+      tourTitle,
+      tourStops,
+      tourIndex: 0,
+      tourPaused: false,
+    }),
+  stopTour: () =>
+    set({
+      tourActive: false,
+      tourTitle: null,
+      tourStops: [],
+      tourIndex: 0,
+      tourPaused: false,
+    }),
+  setTourPaused: (tourPaused) => set({ tourPaused }),
+  setTourIndex: (tourIndex) =>
+    set((s) => ({
+      tourIndex: Math.max(0, Math.min(s.tourStops.length - 1, tourIndex)),
+    })),
+  setTourMuted: (tourMuted) => set({ tourMuted }),
 }));

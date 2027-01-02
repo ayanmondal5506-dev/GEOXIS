@@ -10,6 +10,9 @@ if [ -n "${BACKEND_URL:-}" ]; then
         proxy_pass ${BACKEND_URL}/api/;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 120s;
     }
 
     location /ws/ {

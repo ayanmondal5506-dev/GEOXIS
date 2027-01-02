@@ -7,16 +7,11 @@ export function LandingPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  // Preserve root deep links (?lat=...&lon=... or ?tm=1) by forwarding to /app, and prefetch /app idle chunk
+  // Preserve root deep links (?lat=...&lon=... or ?tm=1) by forwarding to /app without eager-loading Cesium on /
   useEffect(() => {
     if ((searchParams.has('lat') && searchParams.has('lon')) || searchParams.get('tm') === '1') {
       navigate(`/app?${searchParams.toString()}`, { replace: true });
-      return;
     }
-    const timer = window.setTimeout(() => {
-      void import('./GlobeExplorer');
-    }, 800);
-    return () => window.clearTimeout(timer);
   }, [navigate, searchParams]);
 
   return (
@@ -116,7 +111,12 @@ export function LandingPage() {
 
       <footer className="border-t border-geoxis-cyan/15 bg-[#05080E] px-6 py-8 text-xs text-slate-400">
         <div className="mx-auto flex max-w-6xl flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <p>© 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <p>© 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved.</p>
+            <Link to="/privacy" className="text-geoxis-cyan hover:underline">
+              Privacy &amp; Data Export
+            </Link>
+          </div>
           <p className="text-[11px] text-slate-500">
             Data &amp; Imagery Attributions: Cesium ion · NASA EOSDIS GIBS / Black Marble · NOAA GFS · OpenStreetMap contributors · USGS · Open-Meteo · OpenSky Network
           </p>

@@ -40,6 +40,7 @@ public class JwtService {
     private String buildToken(UUID userId, String email, String type, long ttlSeconds) {
         Instant now = Instant.now();
         return Jwts.builder()
+                .id(UUID.randomUUID().toString())
                 .subject(userId.toString())
                 .claim("email", email)
                 .claim("type", type)
@@ -59,5 +60,13 @@ public class JwtService {
 
     public UUID extractUserId(String token) {
         return UUID.fromString(parseToken(token).getSubject());
+    }
+
+    public long getAccessTtlSeconds() {
+        return accessTtlSeconds;
+    }
+
+    public long getRefreshTtlSeconds() {
+        return refreshTtlSeconds;
     }
 }

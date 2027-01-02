@@ -81,3 +81,9 @@ Browser ─► Nginx/Vite (/api/v1/*) ─► RateLimitFilter ─► V1ProxyContr
 ### 5. Observability
 - Actuator health (`/actuator/health`, including Redis status) + `/actuator/metrics` + `/actuator/prometheus`.
 - Micrometer counters: `geoxis.cache.hits`, `geoxis.cache.misses`, `geoxis.cache.stale`, `geoxis.upstream.errors`.
+
+### 6. AI Assistant SSE Tool Loop
+- `POST /api/v1/assistant/chat` streams SSE frames (`text`, `tool_call`, `tool_result_server`, `tool_rejected`, `done`, `error`) from `AssistantChatController` / `AssistantChatService` with `X-Accel-Buffering: no`.
+- Only 12 whitelisted spatial tools (`fly_to`, `search_place`, `set_layer`, `set_imagery_date`, `set_compare`, `set_sun_time`, `open_place_panel`, `get_weather`, `get_earthquakes`, `start_tour`, `stop_tour`, `save_place`) pass strict JSON-schema validation in both `AssistantToolValidator` (Java) and `assistantTools.ts` (TypeScript).
+- Read-only data tools (`search_place`, `get_weather`, `get_earthquakes`) run server-side through the Redis-cached `V1ProxyService`; viewer tools execute client-side against `GlobeApi` and return `tool_result` blocks in the next SSE round (capped at `max-tool-rounds: 6`). `save_place` pauses for explicit UI confirmation before mutating saved places.
+- `AssistantSafeguardsService` enforces `ASSISTANT_ENABLED`, message/history length caps, per-IP Redis token-bucket rate limiting (`429` + `Retry-After`), per-IP daily token budgets, and non-PII metric logging.

@@ -15,7 +15,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "baseUrl": ".",
+    "paths": {
+      "satellite-pure/io": ["./node_modules/satellite.js/dist/io.d.ts"],
+      "satellite-pure/propagation": ["./node_modules/satellite.js/dist/propagation.d.ts"],
+      "satellite-pure/transforms": ["./node_modules/satellite.js/dist/transforms.d.ts"],
+      "satellite-pure/satrec": ["./node_modules/satellite.js/dist/propagation/SatRec.d.ts"]
+    }
   },
   "include": ["src"]
 }

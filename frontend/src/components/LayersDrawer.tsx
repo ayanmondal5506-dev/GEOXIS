@@ -41,6 +41,7 @@ export function LayersDrawer({
   const showAtmosphere = useGlobeStore((s) => s.showAtmosphere);
   const showNightLights = useGlobeStore((s) => s.showNightLights);
   const showMoon = useGlobeStore((s) => s.showMoon);
+  const showSavedPins = useGlobeStore((s) => s.showSavedPins);
   const showSatellites = useGlobeStore((s) => s.showSatellites);
   const satelliteGroup = useGlobeStore((s) => s.satelliteGroup);
   const showOrbitalPaths = useGlobeStore((s) => s.showOrbitalPaths);
@@ -58,6 +59,7 @@ export function LayersDrawer({
   const setShowAtmosphere = useGlobeStore((s) => s.setShowAtmosphere);
   const setShowNightLights = useGlobeStore((s) => s.setShowNightLights);
   const setShowMoon = useGlobeStore((s) => s.setShowMoon);
+  const setShowSavedPins = useGlobeStore((s) => s.setShowSavedPins);
   const setShowSatellites = useGlobeStore((s) => s.setShowSatellites);
   const setSatelliteGroup = useGlobeStore((s) => s.setSatelliteGroup);
   const setShowOrbitalPaths = useGlobeStore((s) => s.setShowOrbitalPaths);
@@ -337,6 +339,7 @@ export function LayersDrawer({
                 {[
                   { id: 'atmosphere', label: 'Atmosphere', desc: 'Rayleigh blue horizon limb', checked: showAtmosphere, set: setShowAtmosphere },
                   { id: 'nightLights', label: 'City lights', desc: 'NASA Black Marble night side', checked: showNightLights, set: setShowNightLights },
+                  { id: 'savedPlaces', label: 'Saved place pins', desc: 'Synced personal bookmarks on globe', checked: showSavedPins, set: setShowSavedPins },
                   { id: 'moon', label: 'Moon', desc: 'Lunar ephemeris position', checked: showMoon, set: setShowMoon },
                   { id: 'orbitalPaths', label: 'Illustrative orbit path', desc: 'Reference dashed arc', checked: showOrbitalPaths, set: setShowOrbitalPaths },
                   { id: 'grid', label: 'Grid', desc: 'Hairline lat/lon graticule', checked: showGrid, set: setShowGrid },

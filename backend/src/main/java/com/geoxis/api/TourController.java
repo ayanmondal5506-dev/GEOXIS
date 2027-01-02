@@ -41,7 +41,7 @@ public class TourController {
         tour.setUserId(UUID.fromString(auth.getName()));
         tour.setTitle(req.title().trim());
         tour.setDescription(req.description());
-        tour.setWaypointsJson(req.waypointsJson());
+        tour.setSlug(UUID.randomUUID().toString().replace("-", "").substring(0, 12));
         return repo.save(tour);
     }
 

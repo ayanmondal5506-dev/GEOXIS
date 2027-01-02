@@ -20,6 +20,7 @@ const STATIC_SOURCES = [
   { name: 'CelesTrak & satellite.js', role: 'Orbital GP TLE elements & SGP4 propagation' },
   { name: 'NASA EONET & OpenSky Network', role: 'Active wildfires & live flight telemetry' },
   { name: 'Open-Meteo', role: 'Point weather & cloud cover forecasts' },
+  { name: 'Anthropic Claude API', role: 'Natural-language AI Assistant & tool orchestration' },
   { name: 'CesiumJS, MapLibre GL, Lucide Icons, Space Grotesk', role: 'Open-source rendering, UI icons & typography' },
 ];
 

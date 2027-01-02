@@ -226,6 +226,7 @@ async function runProfile(cdp, url, profile) {
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
   await cdp.send('Network.enable');
+  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
   await cdp.send('Performance.enable');
 
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -256,9 +257,34 @@ async function runProfile(cdp, url, profile) {
 
   let tileBytesDuringWindow = 0;
   let measuringTiles = false;
+  let entryJsBytes = 0;
+  let appStartupJsBytes = 0;
+  let cesiumChunkBytes = 0;
+  let maplibreLoadedOnBoot = false;
+  const reqUrlById = new Map();
+
+  const offResp = cdp.on('Network.responseReceived', (params) => {
+    const reqUrl = params.response?.url || '';
+    reqUrlById.set(params.requestId, reqUrl);
+    if (reqUrl.includes('LocalMapPanel') || reqUrl.includes('maplibre')) {
+      maplibreLoadedOnBoot = true;
+    }
+  });
+
   const offNetwork = cdp.on('Network.loadingFinished', (params) => {
+    const reqUrl = reqUrlById.get(params.requestId) || '';
+    const bytes = params.encodedDataLength || 0;
+    if (reqUrl.endsWith('.js') || reqUrl.includes('.js?')) {
+      if (reqUrl.includes('/cesium-')) {
+        cesiumChunkBytes += bytes;
+      } else if (reqUrl.includes('/index-') || reqUrl.includes('/react-vendor-')) {
+        entryJsBytes += bytes;
+      } else if (!reqUrl.includes('LocalMapPanel') && !reqUrl.includes('maplibre')) {
+        appStartupJsBytes += bytes;
+      }
+    }
     if (measuringTiles) {
-      tileBytesDuringWindow += params.encodedDataLength || 0;
+      tileBytesDuringWindow += bytes;
     }
   });
 
@@ -271,7 +297,7 @@ async function runProfile(cdp, url, profile) {
         const historyBtn = document.querySelector('button[aria-label="Toggle Time Machine historical imagery"]');
         if (canvas && historyBtn && performance.now() - start > 1500) {
           resolve(true);
-        } else if (performance.now() - start > 40000) {
+        } else if (performance.now() - start > 60000) {
           resolve(false);
         } else {
           setTimeout(check, 250);
@@ -279,6 +305,18 @@ async function runProfile(cdp, url, profile) {
       };
       check();
     })
+  `);
+
+  const paintTimings = await cdp.evaluate(`
+    (() => {
+      const entries = performance.getEntriesByType('paint');
+      const fp = entries.find((e) => e.name === 'first-paint');
+      const fcp = entries.find((e) => e.name === 'first-contentful-paint');
+      return {
+        firstPaintMs: fp ? Math.round(fp.startTime) : null,
+        fcpMs: fcp ? Math.round(fcp.startTime) : null,
+      };
+    })()
   `);
 
   const perfBefore = await cdp.evaluate(`window.__GEOXIS_PERF__ || {}`);
@@ -371,10 +409,17 @@ async function runProfile(cdp, url, profile) {
   await wait(450);
   const perfFinal = await cdp.evaluate(`window.__GEOXIS_PERF__ || {}`);
   const endHeapMb = getHeapMb(await cdp.send('Performance.getMetrics'));
+  offResp();
   offNetwork();
 
   return {
     name: profile.name,
+    firstPaintMs: paintTimings?.firstPaintMs ?? null,
+    fcpMs: paintTimings?.fcpMs ?? null,
+    entryJsKB: Math.round(entryJsBytes / 1024),
+    appUiJsKB: Math.round(appStartupJsBytes / 1024),
+    cesiumChunkKB: Math.round(cesiumChunkBytes / 1024),
+    maplibreLoadedOnBoot,
     fps: perfAfter.fps || measuredFps,
     rafFps: measuredFps,
     quality: perfAfter.quality || perfBefore.quality,
@@ -391,6 +436,54 @@ async function runProfile(cdp, url, profile) {
     layersBeforeLoop,
     abortedRequests: perfAfter.abortedRequests || 0,
   };
+}
+
+async function measureProfileInFreshBrowser(browserBin, targetUrl, profile, debugPort) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'geoxis-perf-'));
+  const chromeProc = spawn(
+    browserBin,
+    [
+      '--headless=new',
+      '--incognito',
+      `--remote-debugging-port=${debugPort}`,
+      `--user-data-dir=${userDataDir}`,
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--disk-cache-size=0',
+      '--enable-webgl',
+      '--ignore-gpu-blocklist',
+      'about:blank',
+    ],
+    { stdio: 'ignore' }
+  );
+
+  let cdp = null;
+  try {
+    let targets = null;
+    for (let i = 0; i < 20; i++) {
+      try {
+        targets = await httpGetJson(`http://127.0.0.1:${debugPort}/json/list`);
+        if (Array.isArray(targets) && targets.length > 0) break;
+      } catch {
+        await wait(250);
+      }
+    }
+    if (!targets?.[0]?.webSocketDebuggerUrl) {
+      throw new Error(`Could not connect to Chrome DevTools debugging endpoint on port ${debugPort}.`);
+    }
+
+    cdp = await connectCdp(targets[0].webSocketDebuggerUrl);
+    return await runProfile(cdp, targetUrl, profile);
+  } finally {
+    cdp?.close();
+    chromeProc.kill();
+    await wait(300);
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    } catch {
+      // Ignore transient Windows temp lock after browser exit
+    }
+  }
 }
 
 async function main() {
@@ -424,37 +517,7 @@ async function main() {
     }
   }
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'geoxis-perf-'));
-  const chromeProc = spawn(
-    browserBin,
-    [
-      '--headless=new',
-      '--remote-debugging-port=9229',
-      `--user-data-dir=${userDataDir}`,
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--enable-webgl',
-      '--ignore-gpu-blocklist',
-      'about:blank',
-    ],
-    { stdio: 'ignore' }
-  );
-
   try {
-    let targets = null;
-    for (let i = 0; i < 20; i++) {
-      try {
-        targets = await httpGetJson('http://127.0.0.1:9229/json/list');
-        if (Array.isArray(targets) && targets.length > 0) break;
-      } catch {
-        await wait(250);
-      }
-    }
-    if (!targets?.[0]?.webSocketDebuggerUrl) {
-      throw new Error('Could not connect to Chrome DevTools debugging endpoint on port 9229.');
-    }
-
-    const cdp = await connectCdp(targets[0].webSocketDebuggerUrl);
     const profiles = [
       {
         name: 'Desktop (1280x800, Unthrottled)',
@@ -483,13 +546,21 @@ async function main() {
         cpuRate: 4,
         network: { latencyMs: 562, downloadBps: 187_500, uploadBps: 84_000 },
       },
+      {
+        name: 'Desktop (1280x800, 4x CPU, Fast 4G)',
+        width: 1280,
+        height: 800,
+        dpr: 1,
+        mobile: false,
+        cpuRate: 4,
+        network: { latencyMs: 60, downloadBps: 1_125_000, uploadBps: 375_000 },
+      },
     ];
 
     const results = [];
-    for (const p of profiles) {
-      results.push(await runProfile(cdp, targetUrl, p));
+    for (let i = 0; i < profiles.length; i++) {
+      results.push(await measureProfileInFreshBrowser(browserBin, targetUrl, profiles[i], 9229 + i));
     }
-    cdp.close();
 
     const outDir = path.join(ROOT, 'perf-reports');
     fs.mkdirSync(outDir, { recursive: true });
@@ -503,12 +574,16 @@ async function main() {
     console.table(
       results.map((r) => ({
         Profile: r.name,
+        FPms: r.firstPaintMs,
+        FCPms: r.fcpMs,
+        EntryJsKB: r.entryJsKB,
+        AppUiKB: r.appUiJsKB,
+        CesiumKB: r.cesiumChunkKB,
+        MapLibreBoot: r.maplibreLoadedOnBoot,
         Quality: r.quality,
-        ResScale: r.resolutionScale,
         FPS: r.fps,
-        FirstPaintMs: r.firstImageryPaintMs,
+        ImgPaintMs: r.firstImageryPaintMs,
         DateBytesKB: r.dateSwitchTileKb,
-        SwipeReloadB: r.swipeReloadBytes,
         ExtraHeapMB: r.extraHeapMb,
       }))
     );
@@ -529,14 +604,7 @@ async function main() {
       }
     }
   } finally {
-    chromeProc.kill();
     previewProc?.kill();
-    await wait(300);
-    try {
-      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-    } catch {
-      // Ignore transient Windows temp lock after browser exit
-    }
   }
 }
 

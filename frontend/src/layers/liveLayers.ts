@@ -1,6 +1,9 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 import * as Cesium from 'cesium';
-import * as satellite from 'satellite.js';
+import { twoline2satrec } from 'satellite-pure/io';
+import { gstime, propagate } from 'satellite-pure/propagation';
+import { degreesLat, degreesLong, eciToGeodetic } from 'satellite-pure/transforms';
+import type { SatRec } from 'satellite-pure/satrec';
 import { ApiError, geoxisApi } from '../api/geoxisClient';
 import { useGlobeStore } from '../store/useGlobeStore';
 import type { QualityLevel, SelectedEntityInfo } from '../types/globe';
@@ -34,6 +37,40 @@ export function getEntityMeta(entity: unknown): SelectedEntityInfo | null {
     return entityMetaMap.get(entity) ?? null;
   }
   return null;
+}
+
+export interface LiveIssTelemetry {
+  name: string;
+  latitude: number;
+  longitude: number;
+  altitudeKm: number;
+  speedKmS: number;
+  updatedAtIso: string;
+}
+
+let latestIssTelemetry: LiveIssTelemetry | null = null;
+const issListeners = new Set<(telemetry: LiveIssTelemetry) => void>();
+
+export function getLiveIssTelemetry(): LiveIssTelemetry | null {
+  return latestIssTelemetry;
+}
+
+export function waitForIssTelemetry(timeoutMs = 5000, maxAgeMs = 15_000): Promise<LiveIssTelemetry | null> {
+  if (latestIssTelemetry && Date.now() - Date.parse(latestIssTelemetry.updatedAtIso) <= maxAgeMs) {
+    return Promise.resolve(latestIssTelemetry);
+  }
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      issListeners.delete(onUpdate);
+      resolve(latestIssTelemetry);
+    }, timeoutMs);
+    const onUpdate = (telemetry: LiveIssTelemetry) => {
+      window.clearTimeout(timer);
+      issListeners.delete(onUpdate);
+      resolve(telemetry);
+    };
+    issListeners.add(onUpdate);
+  });
 }
 
 const PLANE_SVG_DATA_URI =
@@ -157,7 +194,7 @@ export function createEarthquakesLayer(): LiveLayerModule {
 
 interface ParsedSat {
   name: string;
-  satrec: satellite.SatRec;
+  satrec: SatRec;
   isIss: boolean;
   entity: Cesium.Entity;
 }
@@ -180,17 +217,17 @@ export function createSatellitesLayer(): LiveLayerModule {
   const propagateAll = () => {
     if (!active || document.visibilityState === 'hidden') return;
     const now = new Date();
-    const gmst = satellite.gstime(now);
+    const gmst = gstime(now);
 
     for (const item of sats) {
-      const pv = satellite.propagate(item.satrec, now);
+      const pv = propagate(item.satrec, now);
       const posEci = pv?.position;
       const velEci = pv?.velocity;
       if (!posEci || typeof posEci === 'boolean') continue;
 
-      const geo = satellite.eciToGeodetic(posEci, gmst);
-      const lon = satellite.degreesLong(geo.longitude);
-      const lat = satellite.degreesLat(geo.latitude);
+      const geo = eciToGeodetic(posEci, gmst);
+      const lon = degreesLong(geo.longitude);
+      const lat = degreesLat(geo.latitude);
       const altMeters = Math.max(100_000, geo.height * 1000);
 
       item.entity.position = new Cesium.ConstantPositionProperty(
@@ -210,23 +247,37 @@ export function createSatellitesLayer(): LiveLayerModule {
         speedKmS,
         isIss: item.isIss,
       });
+      if (item.isIss) {
+        const snapshot: LiveIssTelemetry = {
+          name: item.name,
+          latitude: Number(degreesLat(geo.latitude).toFixed(4)),
+          longitude: Number(degreesLong(geo.longitude).toFixed(4)),
+          altitudeKm: Number(geo.height.toFixed(1)),
+          speedKmS: Number(speedKmS.toFixed(2)),
+          updatedAtIso: new Date().toISOString(),
+        };
+        latestIssTelemetry = snapshot;
+        for (const listener of issListeners) {
+          listener(snapshot);
+        }
+      }
     }
   };
 
-  const buildIssOrbitPath = (viewer: Cesium.Viewer, issSatrec: satellite.SatRec) => {
+  const buildIssOrbitPath = (viewer: Cesium.Viewer, issSatrec: SatRec) => {
     const positions: Cesium.Cartesian3[] = [];
     const baseMs = Date.now();
     // ~92 min orbital period sampled every 2 minutes
     for (let m = 0; m <= 94; m += 2) {
       const t = new Date(baseMs + m * 60_000);
-      const pv = satellite.propagate(issSatrec, t);
+      const pv = propagate(issSatrec, t);
       if (pv?.position && typeof pv.position !== 'boolean') {
-        const gmst = satellite.gstime(t);
-        const geo = satellite.eciToGeodetic(pv.position, gmst);
+        const gmst = gstime(t);
+        const geo = eciToGeodetic(pv.position, gmst);
         positions.push(
           Cesium.Cartesian3.fromDegrees(
-            satellite.degreesLong(geo.longitude),
-            satellite.degreesLat(geo.latitude),
+            degreesLong(geo.longitude),
+            degreesLat(geo.latitude),
             Math.max(150_000, geo.height * 1000)
           )
         );
@@ -265,7 +316,7 @@ export function createSatellitesLayer(): LiveLayerModule {
 
       const cap = capForQuality(store.quality, 60, 150, 250);
       const parsed: ParsedSat[] = [];
-      let issRec: satellite.SatRec | null = null;
+      let issRec: SatRec | null = null;
 
       for (let i = 0; i + 2 < lines.length && parsed.length < cap; ) {
         const line0 = lines[i]!;
@@ -273,7 +324,7 @@ export function createSatellitesLayer(): LiveLayerModule {
         const line2 = lines[i + 2]!;
         if (line1.startsWith('1 ') && line2.startsWith('2 ')) {
           const name = line0.replace(/^0\s+/, '');
-          const satrec = satellite.twoline2satrec(line1, line2);
+          const satrec = twoline2satrec(line1, line2);
           const isIss = name.toUpperCase().includes('ISS (ZARYA)') || line1.startsWith('1 25544');
           if (isIss) issRec = satrec;
 

@@ -1,9 +1,14 @@
 /* Copyright (c) 2026 GEOXIS. Developed by Ayan Mondal. All rights reserved. */
 package com.geoxis.cache;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration;
+import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -17,14 +22,29 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-@SpringBootTest(properties = {
-        "geoxis.cache.type=redis",
-        "spring.cache.type=redis",
-        "spring.task.scheduling.enabled=false",
-        "spring.datasource.url=jdbc:h2:mem:geoxis-redis-it;MODE=PostgreSQL;DB_CLOSE_DELAY=-1"
-})
+@SpringBootTest(
+        classes = {
+                RedisAutoConfiguration.class,
+                JacksonAutoConfiguration.class,
+                SingleFlightCacheService.class,
+                RedisCacheIntegrationTest.TestConfig.class
+        },
+        properties = {
+                "geoxis.cache.type=redis",
+                "spring.cache.type=redis",
+                "spring.task.scheduling.enabled=false"
+        }
+)
 @Testcontainers(disabledWithoutDocker = true)
 class RedisCacheIntegrationTest {
+
+    @Configuration
+    static class TestConfig {
+        @Bean
+        SimpleMeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
+    }
 
     private static final String REDIS_PASS = "geoxis-it-redis-pass";
 

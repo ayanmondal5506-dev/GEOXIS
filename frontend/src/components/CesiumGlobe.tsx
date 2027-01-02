@@ -228,6 +228,7 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
     const gridEntitiesRef = useRef<Cesium.Entity[]>([]);
     const orbitEntitiesRef = useRef<Cesium.Entity[]>([]);
     const liveLayersRef = useRef<Record<string, LiveLayerModule>>({});
+    const savedPinsSourceRef = useRef<Cesium.CustomDataSource | null>(null);
     const timeMachineRef = useRef<TimeMachineController | null>(null);
     const syncCloudAlphaRef = useRef<() => void>(() => {});
 
@@ -331,6 +332,8 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           orbitEntitiesRef.current.forEach((e) => {
             e.show = enabled;
           });
+        } else if (layerId === 'savedPlaces' && savedPinsSourceRef.current) {
+          savedPinsSourceRef.current.show = enabled;
         } else if (viewer && liveLayersRef.current[layerId]) {
           if (enabled) {
             void liveLayersRef.current[layerId]!.enable(viewer);
@@ -520,6 +523,45 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         flights: createFlightsLayer(),
       };
       timeMachineRef.current = createTimeMachineController();
+      const savedPinsSource = new Cesium.CustomDataSource('geoxis-saved-places');
+      savedPinsSource.show = useGlobeStore.getState().showSavedPins;
+      void viewer.dataSources.add(savedPinsSource);
+      savedPinsSourceRef.current = savedPinsSource;
+
+      const syncSavedPlacePins = () => {
+        const src = savedPinsSourceRef.current;
+        if (!src || disposed) return;
+        const st = useGlobeStore.getState();
+        src.show = st.showSavedPins;
+        src.entities.removeAll();
+        for (const place of st.savedPlaces) {
+          const pinColor = Cesium.Color.fromCssColorString(place.color || '#22C5E8');
+          src.entities.add({
+            id: `saved-place:${place.id}`,
+            name: place.name,
+            position: Cesium.Cartesian3.fromDegrees(place.longitude, place.latitude),
+            point: {
+              pixelSize: 10,
+              color: pinColor,
+              outlineColor: Cesium.Color.WHITE,
+              outlineWidth: 2,
+              disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            },
+            label: {
+              text: place.name,
+              font: '11px "Space Grotesk", sans-serif',
+              fillColor: Cesium.Color.WHITE,
+              outlineColor: Cesium.Color.BLACK,
+              outlineWidth: 2,
+              style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+              verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+              pixelOffset: new Cesium.Cartesian2(0, -14),
+              distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 6_000_000),
+            },
+          });
+        }
+      };
+      syncSavedPlacePins();
       viewer.resolutionScale = getMaxResolutionScale(initialQuality);
       viewer.scene.globe.maximumScreenSpaceError =
         initialQuality === 'low'
@@ -602,6 +644,9 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         }
         if (prev.selectedLocation !== null && state.selectedLocation === null) {
           viewer.entities.removeById('geoxis-tap-pin');
+        }
+        if (state.savedPlaces !== prev.savedPlaces || state.showSavedPins !== prev.showSavedPins) {
+          syncSavedPlacePins();
         }
         if (state.earthquakeRange !== prev.earthquakeRange && state.showEarthquakes) {
           void liveLayersRef.current.earthquakes?.refresh?.(viewer);
@@ -911,6 +956,42 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           const rect = container.getBoundingClientRect();
           const screenPt = new Cesium.Cartesian2(e.clientX - rect.left, e.clientY - rect.top);
           const picked = viewer.scene.pick(screenPt) as { id?: unknown } | undefined;
+          if (
+            picked?.id instanceof Cesium.Entity &&
+            typeof picked.id.id === 'string' &&
+            picked.id.id.startsWith('saved-place:')
+          ) {
+            const targetId = picked.id.id.slice('saved-place:'.length);
+            const found = useGlobeStore
+              .getState()
+              .savedPlaces.find((p) => p.id === targetId);
+            if (found) {
+              const store = useGlobeStore.getState();
+              if (!store.previousCamera) {
+                const cur = viewer.camera.positionCartographic;
+                store.setPreviousCamera({
+                  latitude: Cesium.Math.toDegrees(cur.latitude),
+                  longitude: Cesium.Math.toDegrees(cur.longitude),
+                  altitudeMeters: Math.max(1000, cur.height),
+                  headingDegrees: Cesium.Math.toDegrees(viewer.camera.heading),
+                  pitchDegrees: Cesium.Math.toDegrees(viewer.camera.pitch),
+                });
+              }
+              store.setSelectedLocation({
+                latitude: found.latitude,
+                longitude: found.longitude,
+              });
+              viewer.camera.flyTo({
+                destination: Cesium.Cartesian3.fromDegrees(
+                  found.longitude,
+                  found.latitude,
+                  45_000
+                ),
+                duration: 1.4,
+              });
+              return;
+            }
+          }
           const meta = getEntityMeta(picked?.id);
           if (meta) {
             useGlobeStore.getState().setSelectedEntityInfo(meta);
@@ -1083,6 +1164,10 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
         removeMoveEnd();
         Object.values(liveLayersRef.current).forEach((layer) => layer.dispose(viewer));
         liveLayersRef.current = {};
+        if (savedPinsSourceRef.current) {
+          viewer.dataSources.remove(savedPinsSourceRef.current, true);
+          savedPinsSourceRef.current = null;
+        }
         timeMachineRef.current?.dispose(viewer);
         timeMachineRef.current = null;
         viewer.destroy();
@@ -1105,3 +1190,5 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
     );
   }
 );
+
+export default CesiumGlobe;

@@ -37,10 +37,14 @@ public class AnnotationController {
     public List<Annotation> list(
             Authentication auth,
             @RequestParam(required = false) String sessionCode) {
+        UUID userId = UUID.fromString(auth.getName());
         if (sessionCode != null && !sessionCode.isBlank()) {
-            return repo.findAllBySessionCodeOrderByCreatedAtAsc(sessionCode.trim());
+            String trimmed = sessionCode.trim();
+            return repo.findAllByUserIdOrderByCreatedAtDesc(userId).stream()
+                    .filter(a -> trimmed.equals(a.getSessionCode()))
+                    .toList();
         }
-        return repo.findAllByUserIdOrderByCreatedAtDesc(UUID.fromString(auth.getName()));
+        return repo.findAllByUserIdOrderByCreatedAtDesc(userId);
     }
 
     @PostMapping
@@ -49,10 +53,11 @@ public class AnnotationController {
         Annotation a = new Annotation();
         a.setUserId(UUID.fromString(auth.getName()));
         a.setSessionCode(req.sessionCode());
-        a.setLatitude(req.latitude());
-        a.setLongitude(req.longitude());
-        a.setLabel(req.label().trim());
-        a.setDescription(req.description());
+        a.setCoordinates(req.latitude(), req.longitude());
+        String text = req.description() != null && !req.description().isBlank()
+                ? req.label().trim() + ": " + req.description().trim()
+                : req.label().trim();
+        a.setText(text);
         return repo.save(a);
     }
 
