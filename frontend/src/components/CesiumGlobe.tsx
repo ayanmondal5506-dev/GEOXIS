@@ -786,6 +786,61 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
       orbitEntitiesRef.current = [issOrbit];
 
       // Layer stack (bottom -> top): Base imagery -> Night city lights -> Seamless clouds
+      let markedReady = false;
+      let removeLoadListener: (() => void) | null = null;
+      const markReady = () => {
+        if (markedReady || disposed) return;
+        markedReady = true;
+        removeLoadListener?.();
+        removeLoadListener = null;
+        setReady(true);
+      };
+      // Safety ceiling so an unreachable backend or slow tile host never traps the user on LoadingScreen
+      const maxBootTimer = window.setTimeout(markReady, 6000);
+
+      const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+        new Promise<T>((resolve, reject) => {
+          const id = window.setTimeout(() => reject(new Error(label)), ms);
+          promise.then(
+            (val) => {
+              window.clearTimeout(id);
+              resolve(val);
+            },
+            (err) => {
+              window.clearTimeout(id);
+              reject(err);
+            }
+          );
+        });
+
+      const addFallbackBaseImagery = async () => {
+        try {
+          const esriImagery = await withTimeout(
+            Cesium.ArcGisMapServerImageryProvider.fromUrl(
+              'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer'
+            ),
+            4500,
+            'Esri World Imagery timeout'
+          );
+          if (!disposed) {
+            const baseLayer = viewer.imageryLayers.addImageryProvider(esriImagery);
+            baseLayer.contrast = 1.16;
+            baseLayer.saturation = 1.08;
+            baseLayer.gamma = 0.92;
+            baseLayer.brightness = 1.02;
+          }
+          return;
+        } catch {
+          // Final offline-safe fallback bundled in cesiumStatic
+        }
+        const localBase = await Cesium.TileMapServiceImageryProvider.fromUrl(
+          Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII')
+        );
+        if (!disposed) {
+          viewer.imageryLayers.addImageryProvider(localBase);
+        }
+      };
+
       const initLayers = async () => {
         try {
           const [ionToken, cloudMetaResult] = await Promise.all([
@@ -793,47 +848,60 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
             geoxisApi.getCloudMetadata().catch(() => null),
           ]);
           if (disposed) return;
+
+          viewer.camera.setView({
+            destination: Cesium.Cartesian3.fromDegrees(15, 22, 14_500_000),
+          });
+
+          let ionLoaded = false;
           if (ionToken.length > 0) {
             Cesium.Ion.defaultAccessToken = ionToken;
+            try {
+              const worldImagery = await withTimeout(
+                Cesium.createWorldImageryAsync({
+                  style: Cesium.IonWorldImageryStyle.AERIAL,
+                }),
+                5000,
+                'Cesium Ion World Imagery timeout'
+              );
+              if (!disposed) {
+                const baseLayer = viewer.imageryLayers.addImageryProvider(worldImagery);
+                baseLayer.contrast = 1.12;
+                baseLayer.saturation = 1.04;
+                baseLayer.gamma = 0.94;
+                baseLayer.brightness = 1.0;
+                ionLoaded = true;
+              }
+
+              const terrain = await withTimeout(
+                Cesium.createWorldTerrainAsync({
+                  requestVertexNormals: true,
+                  requestWaterMask: true,
+                }),
+                5000,
+                'Cesium Ion World Terrain timeout'
+              );
+              if (!disposed) viewer.terrainProvider = terrain;
+            } catch {
+              ionLoaded = false;
+            }
           }
-          useGlobeStore.getState().setHasIonToken(ionToken.length > 0);
+          useGlobeStore.getState().setHasIonToken(ionLoaded);
 
-          if (ionToken.length > 0) {
-            const worldImagery = await Cesium.createWorldImageryAsync({
-              style: Cesium.IonWorldImageryStyle.AERIAL,
-            });
-            if (!disposed) {
-              const baseLayer = viewer.imageryLayers.addImageryProvider(worldImagery);
-              baseLayer.contrast = 1.12;
-              baseLayer.saturation = 1.04;
-              baseLayer.gamma = 0.94;
-              baseLayer.brightness = 1.0;
-            }
-
-            const terrain = await Cesium.createWorldTerrainAsync({
-              requestVertexNormals: true,
-              requestWaterMask: true,
-            });
-            if (!disposed) viewer.terrainProvider = terrain;
-          } else {
-            const esriImagery = await Cesium.ArcGisMapServerImageryProvider.fromUrl(
-              'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer'
-            );
-            if (!disposed) {
-              const baseLayer = viewer.imageryLayers.addImageryProvider(esriImagery);
-              baseLayer.contrast = 1.16;
-              baseLayer.saturation = 1.08;
-              baseLayer.gamma = 0.92;
-              baseLayer.brightness = 1.02;
-            }
+          if (!ionLoaded && !disposed) {
+            await addFallbackBaseImagery();
           }
 
           // Night-side city lights (ion Black Marble 3812 or free NASA GIBS Black Marble)
           if (!disposed) {
             try {
               const nightProvider =
-                ionToken.length > 0
-                  ? await Cesium.IonImageryProvider.fromAssetId(3812)
+                ionLoaded
+                  ? await withTimeout(
+                      Cesium.IonImageryProvider.fromAssetId(3812),
+                      4500,
+                      'Black Marble timeout'
+                    )
                   : new Cesium.UrlTemplateImageryProvider({
                       url: 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_CityLights_2012/default/GoogleMapsCompatible_Level8/{z}/{y}/{x}.jpg',
                       tilingScheme: new Cesium.WebMercatorTilingScheme(),
@@ -864,16 +932,21 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           if (!disposed) {
             let cloudProvider: Cesium.SingleTileImageryProvider;
             try {
-              const meta = cloudMetaResult ?? (await geoxisApi.getCloudMetadata());
-              if (!disposed && meta.updatedLabel) {
-                useGlobeStore.getState().setCloudMeta(meta.updatedLabel, meta.source);
+              if (!cloudMetaResult) {
+                throw new Error('Cloud metadata unavailable');
               }
-              cloudProvider = await Cesium.SingleTileImageryProvider.fromUrl(
-                geoxisApi.getCloudTextureUrl(),
-                {
+              if (!disposed && cloudMetaResult.updatedLabel) {
+                useGlobeStore
+                  .getState()
+                  .setCloudMeta(cloudMetaResult.updatedLabel, cloudMetaResult.source);
+              }
+              cloudProvider = await withTimeout(
+                Cesium.SingleTileImageryProvider.fromUrl(geoxisApi.getCloudTextureUrl(), {
                   rectangle: Cesium.Rectangle.MAX_VALUE,
-                  credit: new Cesium.Credit(meta.source || 'NOAA GFS Cloud Cover'),
-                }
+                  credit: new Cesium.Credit(cloudMetaResult.source || 'NOAA GFS Cloud Cover'),
+                }),
+                4000,
+                'Cloud texture timeout'
               );
             } catch {
               const cw = initialProfile.isPhone ? 512 : 1024;
@@ -901,36 +974,30 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
           }
 
           if (!disposed) {
-            viewer.camera.setView({
-              destination: Cesium.Cartesian3.fromDegrees(15, 22, 14_500_000),
-            });
             syncCloudAlpha();
-            // Dismiss loading screen once initial tiles finish loading (or after 4s max)
-            let markedReady = false;
-            const markReady = () => {
-              if (markedReady || disposed) return;
-              markedReady = true;
-              setReady(true);
-            };
-            const removeLoadListener = viewer.scene.globe.tileLoadProgressEvent.addEventListener(
+            // Dismiss loading screen once initial tiles finish loading (or within 4s)
+            removeLoadListener = viewer.scene.globe.tileLoadProgressEvent.addEventListener(
               (remaining: number) => {
                 if (remaining === 0) {
-                  removeLoadListener();
                   markReady();
                 }
               }
             );
-            window.setTimeout(() => {
-              removeLoadListener();
-              markReady();
-            }, 4000);
+            window.setTimeout(markReady, 4000);
           }
         } catch (err) {
           if (!disposed) {
-            const message =
-              err instanceof Error ? err.message : 'Failed to load globe imagery.';
-            setError(message);
+            try {
+              await addFallbackBaseImagery();
+              markReady();
+            } catch {
+              const message =
+                err instanceof Error ? err.message : 'Failed to load globe imagery.';
+              setError(message);
+            }
           }
+        } finally {
+          window.clearTimeout(maxBootTimer);
         }
       };
 
@@ -1150,6 +1217,9 @@ export const CesiumGlobe = forwardRef<GlobeApi, CesiumGlobeProps>(
 
       return () => {
         disposed = true;
+        window.clearTimeout(maxBootTimer);
+        removeLoadListener?.();
+        removeLoadListener = null;
         unsubscribeStore();
         container.removeEventListener('pointerdown', onPointerDown);
         container.removeEventListener('pointerup', onPointerUp);

@@ -49,11 +49,14 @@ let inflightRefresh: Promise<string | null> | null = null;
 export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
   if (inflightRefresh) return inflightRefresh;
   inflightRefresh = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5_000);
     try {
       const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
       });
       if (!res.ok) {
         useAuthStore.getState().clearSession();
@@ -66,6 +69,7 @@ export async function refreshAccessTokenSingleFlight(): Promise<string | null> {
       useAuthStore.getState().setAuthInitialized(true);
       return null;
     } finally {
+      window.clearTimeout(timer);
       inflightRefresh = null;
     }
   })();
@@ -107,9 +111,12 @@ export async function authorizedFetch(
 
 export const authApi = {
   async loadConfig(): Promise<void> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5_000);
     try {
       const res = await fetch(`${API_BASE}/api/v1/auth/config`, {
         credentials: 'include',
+        signal: controller.signal,
       });
       if (res.ok) {
         const cfg = (await res.json()) as { googleOAuthEnabled?: boolean };
@@ -117,6 +124,8 @@ export const authApi = {
       }
     } catch {
       // Optional config check
+    } finally {
+      window.clearTimeout(timer);
     }
   },
 

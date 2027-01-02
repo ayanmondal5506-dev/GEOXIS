@@ -40,6 +40,9 @@ management:
     web:
       exposure:
         include: health,info,metrics,prometheus
+  health:
+    redis:
+      enabled: ${MANAGEMENT_HEALTH_REDIS_ENABLED:true}
   endpoint:
     health:
       show-details: when_authorized

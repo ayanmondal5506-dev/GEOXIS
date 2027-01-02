@@ -26,15 +26,21 @@ export class ApiError extends Error {
 async function requestWithRetry(
   path: string,
   retries = 1,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  timeoutMs = 15_000
 ): Promise<Response> {
   const url = API_BASE ? `${API_BASE}${path}` : path;
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    const onOuterAbort = () => controller.abort();
+    signal?.addEventListener('abort', onOuterAbort, { once: true });
+
     try {
       const res = await fetch(url, {
         headers: { Accept: 'application/json, text/plain' },
-        signal,
+        signal: controller.signal,
       });
       if (res.status === 429) {
         const retryHeader = res.headers.get('Retry-After');
@@ -50,11 +56,14 @@ async function requestWithRetry(
       return res;
     } catch (err) {
       lastErr = err;
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      if (signal?.aborted) throw err;
       if (err instanceof ApiError && err.status === 429) throw err;
       if (attempt < retries) {
         await new Promise((r) => setTimeout(r, 350));
       }
+    } finally {
+      window.clearTimeout(timer);
+      signal?.removeEventListener('abort', onOuterAbort);
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error('Backend proxy unavailable.');
@@ -185,7 +194,7 @@ export const geoxisApi = {
   },
   async getCesiumToken(): Promise<string> {
     try {
-      const res = await requestWithRetry('/api/v1/cesium/token', 0);
+      const res = await requestWithRetry('/api/v1/cesium/token', 0, undefined, 3_000);
       const data = (await res.json()) as { token?: string };
       return data.token?.trim() ?? '';
     } catch {
@@ -194,7 +203,7 @@ export const geoxisApi = {
   },
 
   async getCloudMetadata(): Promise<CloudMetadata> {
-    const res = await requestWithRetry('/api/v1/clouds/latest', 0);
+    const res = await requestWithRetry('/api/v1/clouds/latest', 0, undefined, 3_000);
     return (await res.json()) as CloudMetadata;
   },
 
